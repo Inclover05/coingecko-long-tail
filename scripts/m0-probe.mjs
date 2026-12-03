@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { quoteExpiry } from './m0-jupiter-expiry.mjs';
 
 const phase = process.argv[3] ?? 'providers';
-if (process.argv[2] !== '--live' || !['providers', 'redis', 'pools'].includes(phase)) {
-  console.error('Usage: npm run probe:m0 -- --live [providers|redis|pools]');
+if (process.argv[2] !== '--live' || !['providers', 'redis', 'pools', 'jupiter-expiry'].includes(phase)) {
+  console.error('Usage: npm run probe:m0 -- --live [providers|redis|pools|jupiter-expiry]');
   process.exit(2);
 }
 
@@ -55,7 +56,7 @@ async function read(provider, name, url, options) {
         .filter(key => response.headers.has(key)),
       unsafeIntegerFields: [...unsafeIntegerFields],
     });
-    return { ok: response.ok, body };
+    return { ok: response.ok, body, retrievedAtMs: Date.now() };
   } catch {
     stopped.add(provider);
     report(name, { result: 'transport-or-response-failure', spacingMs });
@@ -138,14 +139,16 @@ async function quote(label, mint, info, amount) {
     && !body.error && body.errorCode == null && !body.errorMessage && body.taker == null && body.transaction == null;
   const noRoute = [body.error, body.errorMessage].some(value => typeof value === 'string'
     && /^(insufficient liquidity|no routes? found)\.?$/i.test(value));
-  const expiry = body.expireAt == null ? 'absent' : typeof body.expireAt === 'string'
-    && /^\d{4}-\d\d-\d\dT/.test(body.expireAt) && Number.isFinite(Date.parse(body.expireAt)) ? 'ISO timestamp' : typeof body.expireAt;
+  const expiry = quoteExpiry(body, result.retrievedAtMs);
   report(label + '-schema', {
-    result: valid ? 'usable-quote' : noRoute ? 'explicit-no-route' : 'unavailable',
+    result: valid && expiry.status === 'current' ? 'usable-quote'
+      : valid && expiry.status === 'stale' ? 'stale' : noRoute ? 'explicit-no-route' : 'unavailable',
     amountTypes: [typeof body.inAmount, typeof body.outAmount],
-    exactIn: body.swapMode === 'ExactIn', expiry, feeBps: typeof body.feeBps,
+    exactIn: body.swapMode === 'ExactIn', expiry: expiry.source, feeBps: typeof body.feeBps,
+    router: ['metis', 'dflow', 'okx', 'jupiterz'].includes(body.router) ? body.router : 'unknown',
     transactionPresent: body.transaction != null, takerPresent: body.taker != null,
   });
+  return valid && expiry.status === 'current';
 }
 
 async function providers() {
@@ -235,7 +238,13 @@ async function redis() {
   if (!valid) process.exitCode = 1;
 }
 
-if (phase === 'pools') {
+if (phase === 'jupiter-expiry') {
+  const snapshot = await rpc('getMultipleAccounts', [[weth, usdc], { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+  const [input, output] = [mintInfo(snapshot?.value?.[0]), mintInfo(snapshot?.value?.[1])];
+  const usable = input?.decimals >= 1 && output?.decimals === 6
+    && await quote('deep-weth-expiry', weth, input, 10n ** BigInt(input.decimals - 1));
+  if (!usable) process.exitCode = 1;
+} else if (phase === 'pools') {
   const { verifyPools } = await import('./m0-pools.mjs');
   await verifyPools({ read, rpc, report, gecko, mintInfo });
 } else {

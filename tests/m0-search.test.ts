@@ -26,6 +26,7 @@ function configure() {
 const request = () => new Request('http://localhost/api/search?query=example');
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -71,6 +72,40 @@ describe('M0 search smoke route', () => {
     expect(response.status).toBe(429);
     expect(response.headers.get('Retry-After')).toBe('10');
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('uses the same Redis budgets regardless of supplied forwarding headers', async () => {
+    configure();
+    dependencies.eval.mockResolvedValue(9_500);
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const forged = new Request(request().url, { headers: {
+      'X-Forwarded-For': '203.0.113.8',
+      'X-Vercel-Forwarded-For': '203.0.113.9',
+    } });
+    expect((await GET(request())).status).toBe(429);
+    expect((await GET(forged)).status).toBe(429);
+    expect(dependencies.eval.mock.calls[0]).toEqual(dependencies.eval.mock.calls[1]);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('bounds Redis and CoinGecko and returns a redacted response and log on timeout', async () => {
+    configure();
+    dependencies.eval.mockResolvedValue(0);
+    const providerError = new Error('synthetic secret-bearing timeout');
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(providerError));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const upstream = vi.fn(async (_url: URL, options: RequestInit) => {
+      options.signal?.throwIfAborted();
+      throw new Error('expected an aborted provider request');
+    });
+    vi.stubGlobal('fetch', upstream);
+    const response = await GET(request());
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body).toEqual({ status: 'unavailable', requestId: expect.any(String) });
+    expect(timeout.mock.calls).toEqual([[3_000], [5_000]]);
+    expect(warn.mock.calls).toEqual([['m0 search unavailable', { requestId: body.requestId }]]);
   });
 
   it('shares a backoff when the provider throttles', async () => {

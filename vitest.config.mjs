@@ -5,5 +5,5 @@ export default defineConfig({
   resolve: {
     alias: { 'server-only': fileURLToPath(new URL('./tests/server-only.ts', import.meta.url)) },
   },
-  test: { include: ['tests/**/*.test.ts'], maxWorkers: 1 },
+  test: { include: ['tests/**/*.test.{ts,mjs}'], maxWorkers: 1 },
 });
