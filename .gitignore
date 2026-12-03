@@ -1,0 +1,15 @@
+.env*
+!.env.example
+node_modules/
+.next/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+playwright-report/
+test-results/
+coverage/
+reports/
+evidence/
+local-reports/
+test-dumps/
+/.agents/skills/
