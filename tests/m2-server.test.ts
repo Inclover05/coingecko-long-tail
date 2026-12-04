@@ -3,7 +3,7 @@ import { POST as market } from '../src/app/api/analyze/market/route';
 import { GET as search } from '../src/app/api/search/route';
 import { POST as quote } from '../src/app/api/analyze/quote/route';
 import { Coordinator } from '../src/lib/server/coordination';
-import { getVerifiedMintState } from '../src/lib/server/analysis';
+import { getVerifiedMarketSnapshot, getVerifiedMintState, getVerifiedPoolVaultMeta } from '../src/lib/server/analysis';
 import { clientBucket } from '../src/lib/server/http';
 import { decodeMint, parsePoolResponse, parseRpcJson, parseSearch, providerRetrySeconds } from '../src/lib/server/providers';
 import { pool, target, vaultA } from './m1-fixtures';
@@ -123,6 +123,51 @@ describe('M2 request contracts and provider normalization', () => {
       headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ mint: vaultA, poolAddress: pool }) }));
     expect(result.status).toBe(400);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes an expired market batch independently from simultaneous mint and metadata reads', async () => {
+    const values = new Map<string, string>([
+      ['exitdepth:v2:solana:cache:market-snapshot:' + [target, pool, USDC_MINT].join(':'),
+        JSON.stringify({ expiresAt: new Date(Date.now() - 1).toISOString(), identity: { slot: '1' } })],
+    ]);
+    redis.get.mockImplementation(async (key: string) => values.get(key) ?? null);
+    redis.set.mockImplementation(async (key: string, value: string) => {
+      if (values.has(key)) return null;
+      values.set(key, value);
+      return 'OK';
+    });
+    redis.eval.mockImplementation(async (script: string, keys: string[], args: string[]) => {
+      if (script.includes("redis.call('SET',KEYS[2],ARGV[2]")) {
+        if (values.get(keys[0]) !== args[0]) return 0;
+        values.set(keys[1], args[1]);
+        values.delete(keys[0]);
+        return 1;
+      }
+      return 0;
+    });
+    const methods: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: URL, init: RequestInit) => {
+      if (url.pathname.includes('/pools/')) return Response.json({ data: rawPool });
+      const body = JSON.parse(String(init.body));
+      methods.push(body.method);
+      const multiple = body.method === 'getMultipleAccounts';
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: {
+        context: { slot: multiple ? 21 : 20 },
+        value: multiple ? [null, mintAccount(), mintAccount()] : mintAccount(),
+      } });
+    }));
+    const [batch, single, meta] = await Promise.all([
+      getVerifiedMarketSnapshot(coordinator(), target, pool, USDC_MINT),
+      getVerifiedMintState(coordinator(), target),
+      getVerifiedPoolVaultMeta(coordinator(), pool, target),
+    ]);
+    expect(batch.identity.slot).toBe('21');
+    expect(single.identity.slot).toBe('20');
+    expect(meta).toMatchObject({ poolAddress: pool, mints: [target, USDC_MINT], vaults: [] });
+    expect(meta).not.toHaveProperty('balanceAtomic');
+    expect(methods.sort()).toEqual(['getAccountInfo', 'getMultipleAccounts']);
+    await getVerifiedMarketSnapshot(coordinator(), target, pool, vaultA);
+    expect(methods).toHaveLength(3);
   });
 
   it('uses the longer documented provider backoff hint', () => {

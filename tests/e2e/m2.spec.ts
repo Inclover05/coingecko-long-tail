@@ -27,7 +27,7 @@ const fixtures = (mint: string, hasPrice: boolean) => ({
   knownVaults: vacant, stress: vacant, outputReferencePrice: vacant,
 });
 
-async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixed' | 'all'; expiry?: number } = {}) {
+async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixed' | 'all' | 'gap'; expiry?: number } = {}) {
   const requests: string[] = [];
   await page.route('**/api/analyze/market', async route => {
     const { mint } = route.request().postDataJSON();
@@ -39,7 +39,8 @@ async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixe
     const [custom] = requests;
     const x = BigInt(input.amountAtomic);
     const failure = options.fail === 'all' ? 'no_route' : options.fail === 'mixed'
-      ? input.amountAtomic === custom ? 'no_route' : 'throttled' : null;
+      ? input.amountAtomic === custom ? 'no_route' : 'throttled'
+      : options.fail === 'gap' && x === 500_000_000n ? 'no_route' : null;
     const timestamps = retrieval();
     if (options.expiry !== undefined) timestamps.expiresAt = new Date(Date.now() + options.expiry).toISOString();
     const delta = x <= 125_000_000n ? 103n : x <= 500_000_000n ? 96n : x <= 2_500_000_000n ? 89n : 76n;
@@ -128,6 +129,42 @@ test('keeps no route and throttled outcomes distinct and never draws a zero curv
   await expect(page.getByText('No full exit route was quoted for this position.')).toBeVisible();
   await expect(page.getByText('Rate limited', { exact: true }).first()).toBeVisible();
   await expect(page.locator('.recharts-line')).toHaveCount(0);
+});
+
+test('keeps a missing graphical observation as a gap in the quote path', async ({ page }) => {
+  await installMocks(page, { fail: 'gap' });
+  await start(page);
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText('3/4 current quotes', { exact: false })).toBeVisible();
+  await expect(page.getByText('A missing quote interrupts the candidate threshold bracket.')).toBeVisible();
+  const path = await page.locator('path.recharts-line-curve').last().getAttribute('d');
+  expect(path?.match(/M/g)).toHaveLength(2);
+  await expect(page.getByRole('table').getByText('No full route')).toBeVisible();
+});
+
+test('stops the cohort at its explicit deadline without refetch on focus', async ({ page }) => {
+  const requests: string[] = [];
+  let release: () => void = () => undefined;
+  const settle = new Promise<void>(resolve => { release = resolve; });
+  await page.clock.install();
+  await page.route('**/api/analyze/market', async route => {
+    const { mint } = route.request().postDataJSON();
+    await route.fulfill({ json: fixtures(mint, true) });
+  });
+  await page.route('**/api/analyze/quote', async route => {
+    requests.push(route.request().postDataJSON().amountAtomic);
+    await settle;
+    await route.fulfill({ status: 503, json: { status: 'unavailable' } }).catch(() => undefined);
+  });
+  try {
+    await start(page);
+    await page.getByRole('button', { name: 'Analyse exit value' }).click();
+    await expect.poll(() => requests.length).toBe(1);
+    await page.clock.fastForward(30_001);
+    await expect(page.getByText('The analysis window ended before all sizes returned.', { exact: false })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    expect(requests).toHaveLength(1);
+  } finally { release(); }
 });
 
 test('marks expired results without auto-fetch and can explicitly refresh', async ({ page }) => {
