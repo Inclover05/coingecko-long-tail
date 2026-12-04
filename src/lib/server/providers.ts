@@ -123,11 +123,12 @@ const mintAccount = z.object({
   }) }) }),
 });
 const accountEnvelope = z.object({ context: z.object({ slot: rpcU64 }), value: z.unknown() });
-export async function readAccounts(coordinator: Coordinator, mints: string[], options?: PermitOptions, batch = false) {
+export async function readAccounts(coordinator: Coordinator, mints: string[], options?: PermitOptions, batch = false,
+  encoding: 'base64' | 'jsonParsed' = 'jsonParsed') {
   if (mints.length < 1 || mints.length > 8 || !mints.every(isSolanaAddress)) throw new ServiceError('INVALID');
   const multiple = batch || mints.length > 1;
   const response = await rpc(coordinator, multiple ? 'getMultipleAccounts' : 'getAccountInfo',
-    [multiple ? mints : mints[0], accountConfig], options);
+    [multiple ? mints : mints[0], { ...accountConfig, encoding }], options);
   const result = accountEnvelope.parse(response.value);
   const values = multiple ? z.array(z.unknown()).length(mints.length).parse(result.value) : [result.value];
   return { slot: result.context.slot, values, retrievedAt: response.retrievedAt };
@@ -216,17 +217,31 @@ export function parseSearch(raw: unknown, exact?: string) {
   return [...byMint.values()];
 }
 
-export async function gecko(coordinator: Coordinator, resource: 'search' | 'token' | 'pool', query: string, options?: PermitOptions) {
+export async function gecko(coordinator: Coordinator, resource: 'search' | 'token' | 'pool' | 'trades' | 'holders' | 'events',
+  query: string, options?: PermitOptions, pagination?: { from?: number; to?: number; cursor?: string }) {
   const key = process.env.COINGECKO_API_KEY;
   if (!key) throw new ServiceError('UNAVAILABLE');
   if (resource !== 'search' && !isSolanaAddress(query)) throw new ServiceError('INVALID');
-  const paths = { search: 'search/pools', token: solana + 'tokens/', pool: solana + 'pools/' };
-  const url = new URL(paths[resource] + (resource === 'search' ? '' : query), geckoBase);
-  url.search = new URLSearchParams(resource === 'search'
-    ? { query, network: 'solana', include }
-    : { include: resource === 'token' ? 'top_pools' : include, include_composition: 'true' }).toString();
+  const tokenPath = solana + 'tokens/' + query;
+  const poolPath = solana + 'pools/' + query;
+  const paths = { search: 'search/pools', token: tokenPath, pool: poolPath, trades: tokenPath + '/trades/range',
+    holders: tokenPath + '/top_holders', events: poolPath + '/liquidity_events' };
+  const url = new URL(paths[resource], geckoBase);
+  const queryParams = {
+    search: { query, network: 'solana', include },
+    token: { include: 'top_pools', include_composition: 'true' },
+    pool: { include, include_composition: 'true' },
+    trades: { from: String(pagination?.from ?? ''), to: String(pagination?.to ?? ''), per_page: '300', include_anomalous: 'true' },
+    holders: { holders: '20' },
+    events: { per_page: '20' },
+  };
+  url.search = new URLSearchParams(queryParams[resource]).toString();
+  if ((resource === 'trades' || resource === 'events') && pagination?.cursor && pagination.cursor.length <= 2048) {
+    url.searchParams.set('cursor', pagination.cursor);
+  }
   const result = await upstream(coordinator, 'gecko', url, { headers: { 'x-cg-pro-api-key': key } }, options);
   if (result.httpStatus === 404) throw new ServiceError('UNSUPPORTED');
+  if (result.httpStatus === 403 || result.httpStatus === 401) throw new ServiceError('ENTITLEMENT_REQUIRED');
   if (result.httpStatus !== 200) throw new ServiceError('UNAVAILABLE');
   return result;
 }

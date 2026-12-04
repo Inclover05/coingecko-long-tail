@@ -27,7 +27,7 @@ USD mode: `a=floor(U*D/P)` using exact rational arithmetic. Token mode: `a=floor
 
 Hard gate before any Jupiter call or stress calculation: valid Solana mint + supported token program + verified decimals and supply + `0<a<=min(S,U64_MAX)`. Reject or skip invalid sizes, no silent cap; supply zero invalid. Do not use FDV or top-holder percentages as authoritative supply. A supply-valid hypothetical input does not prove a user has it.
 
-`outsideKnownVaults = S - sum(unique verified target-token pool vault atomic balances)` at consistent slot/commitment. Include only confirmed vaults for this mint, deduplicate by address; if sum exceeds S or snapshot inconsistent, unavailable. This is an upper bound on supply outside known vaults, not circulating supply and not verified user balance. Warn if a exceeds it; exclude such a from curated demos. [P1 — Deferred] For a wallet-prefilled position, aggregate exact eligible token balances by mint, distinguish frozen/restricted balances, never silently include unavailable holdings as transferable. Refresh mint supply on analysis (short bounded cache) and never present cached supply as a fresh chain read.
+`outsideKnownVaults = S - sum(unique verified target-token pool vault atomic balances)` at consistent slot/commitment. Include only confirmed vaults for this mint, deduplicate by address; if sum exceeds S or snapshot inconsistent, unavailable. This is an upper bound on supply outside known vaults, not circulating supply and not verified user balance. Warn if a exceeds it; exclude such a from curated demos. Refresh mint supply on analysis (short bounded cache) and never present cached supply as a fresh chain read.
 
 ## 4. Quotes, reference valuation and derived metrics (F04–F06)
 
@@ -88,7 +88,7 @@ Integer scenario: initial planned deterministic shock reserves `xs=floor(x*(1000
 
 ### 6.3 Token-2022 fee detection
 
-Decode actual mint program, extensions and epoch fee schedule if possible; transferFeeConfig has older/newer schedule and maximum fee. Select olderTransferFee if currentEpoch < newerTransferFee.epoch, otherwise newerTransferFee; report active bps and maximumFee in atomic units. Epoch must be compatible with mint snapshot (use slot and epoch schedule or current epoch read; short cache with boundary invalidation). If uncertain mark active rate unknown. Detection does not establish route fee handling. Do not subtract fee again from Jupiter output. Require a representative fee-enabled mint in integration check; no transaction execution. For P0 disable verified stress for transfer-fee or other unverified transfer-altering extensions. Distinguish absent, present and unknown. [P1 — Deferred] Wallet prefill: account frozen status and spendable amount separate.
+Decode actual mint program, extensions and epoch fee schedule if possible; transferFeeConfig has older/newer schedule and maximum fee. Select olderTransferFee if currentEpoch < newerTransferFee.epoch, otherwise newerTransferFee; report active bps and maximumFee in atomic units. Epoch must be compatible with mint snapshot (use slot and epoch schedule or current epoch read; short cache with boundary invalidation). If uncertain mark active rate unknown. Detection does not establish route fee handling. Do not subtract fee again from Jupiter output. Require a representative fee-enabled mint in integration check; no transaction execution. For P0 disable verified stress for transfer-fee or other unverified transfer-altering extensions. Distinguish absent, present and unknown.
 
 ## 7. Deterministic acceptance vectors (synthetic unless specified)
 
@@ -140,7 +140,7 @@ Integration tests must include a fresh deep token, thin token, verified stress-r
 - Specify validated API schemas, provider error mapping and cache/queue behavior; test simultaneous 2–3 clients after deployment. Confirm freshness limits with provider terms.
 - Find 2–3 healthy eligible stress presets and validate realistic supply-bounded amounts; no guarantee historical examples remain live.
 - Check transfer-fee mint detection, price availability and exact documented quote fields. Public demo may use explicitly synthetic fixtures for testing; no unlicensed raw data redistribution.
-- Keep P1 wallet import off until all P0 tests pass. No further broad sampling needed before planning.
+- Wallet import is excluded for this hackathon. No further broad sampling is needed.
 
 ## 9. Sources and review gate
 

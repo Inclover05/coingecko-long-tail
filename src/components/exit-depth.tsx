@@ -13,6 +13,9 @@ import type { NormalizedPosition, PositionUnit } from '../lib/math/position';
 import { analysisKey, comparisonShare, evaluateQuoteCohort, isCurrentQuote, ladderPosition } from '../lib/math/quote';
 import { USDC_MINT, WRAPPED_SOL_MINT } from '../lib/solana/validation';
 import type { ChartPoint } from './exit-chart';
+import { evidenceResult } from '../lib/contracts/evidence';
+import { MarketEvidence, StressLab, evidenceFresh } from './market-evidence';
+import { routeProvenance } from '../lib/math/route-provenance';
 
 const ExitChart = dynamic(() => import('./exit-chart').then(module => module.ExitChart), {
   ssr: false, loading: () => <div className="chart skeleton" aria-label="Loading exit curve" />,
@@ -37,7 +40,10 @@ const presets = [
     name: 'GlidePup', symbol: 'GLIDEPUP', label: 'Thin pool', unit: 'usd', amount: '25' },
   { mint: 'CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo', name: 'BERN', symbol: 'BERN',
     label: 'Transfer fee', unit: 'token', amount: '100' },
+  { mint: 'AUxujsPM4sajN39271c2Noz67WnKC8LTDoutn4FQBAGS', poolAddress: 'BYTDqF6kjSMsCCpq2WyQwKQW1fvGyWaddDZqap3LWUy7',
+    name: 'BTV', symbol: 'BTV', label: 'Liquidity simulation', unit: 'token', amount: '150000' },
 ] as const;
+const simulationPreset = presets[3];
 const statusText: Record<string, string> = {
   no_route: 'No full route', throttled: 'Rate limited', stale: 'Expired', partial: 'Partial quote', invalid: 'Invalid position',
   incompatible: 'Incompatible quote', unsupported: 'Unsupported', unavailable: 'Unavailable', identity: 'Already in USDC',
@@ -50,6 +56,15 @@ const reasonText: Record<string, string> = {
   unsupported_precision: 'This mint uses unsupported token precision.',
   invalid_amount: 'Enter a positive amount that is at least one atomic unit.',
   invalid_supply: 'A positive mint supply could not be verified.',
+};
+const quoteReason: Record<string, string> = {
+  INVALID_OR_UNKNOWN_EXPIRY: 'Quote expiry could not be verified.',
+  INVALID_QUOTE: 'Provider amounts, assets or quote format could not be verified.',
+  INPUT_AMOUNT_MISMATCH: 'The provider quoted a different input quantity.',
+  PROVIDER_FAILURE: 'The quote provider rejected or could not fulfill the request.',
+  TIMEOUT: 'The quote or verification timed out.',
+  UNAVAILABLE: 'The request could not be verified within the analysis window.',
+  UNSUPPORTED: 'The mint or provider response is unsupported.',
 };
 
 function amount(value: string | null | undefined, max = 2) {
@@ -112,6 +127,7 @@ function Workspace() {
   const [now, setNow] = useState(0);
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const marketRequest = useRef<AbortController | null>(null);
   const quoteRequest = useRef<AbortController | null>(null);
   const method = useRef<HTMLDialogElement>(null);
@@ -138,6 +154,23 @@ function Workspace() {
     },
   });
   const searchVisible = !selected && field.trim().length >= 2;
+  const pool = market?.selectedPool.data;
+  const evidencePool = selected && market?.mint === selected.mint ? pool?.poolAddress ?? selected.poolAddress : undefined;
+  const evidenceMint = selected?.mint;
+  const evidenceQuery = useQuery({
+    queryKey: ['evidence', evidenceMint, evidencePool],
+    enabled: !!evidenceMint && !!evidencePool,
+    queryFn: async ({ signal }) => {
+      const analysisId = crypto.randomUUID();
+      const reply = await readJson('/api/analyze/evidence', signal, { mint: evidenceMint, poolAddress: evidencePool, analysisId });
+      const data = evidenceResult.safeParse(omitRequestId(reply.payload));
+      if (!data.success || data.data.mint !== evidenceMint || data.data.poolAddress !== evidencePool || data.data.analysisId !== analysisId) {
+        throw new Error('Evidence request unavailable');
+      }
+      return data.data;
+    },
+  });
+  const evidence = evidenceQuery.data ?? null;
   const results = searchVisible && field.trim() === searchTerm ? query.data?.data : null;
   const identity = market?.identity.data;
   const mint = identity ? mintSnapshotFromWire(identity) : null;
@@ -158,6 +191,7 @@ function Workspace() {
     quoteRequest.current?.abort();
     setExecution(null);
     setNotice('');
+    setZoom(false);
   }
 
   async function loadMarket(selection: Selection) {
@@ -229,6 +263,7 @@ function Workspace() {
     if (ladder.status !== 'ok') { setNotice(reasonText[ladder.reason] ?? 'Enter a valid position.'); return; }
     quoteRequest.current?.abort();
     setNotice('');
+    setZoom(false);
     const controller = new AbortController();
     quoteRequest.current = controller;
     const context: Context = { analysisId: crypto.randomUUID(), mint: selected.mint, decimals: rpc.decimals!,
@@ -280,7 +315,14 @@ function Workspace() {
   const canChart = chart.filter(row => row.quoted !== null).length >= 2 && chart.length === rows.length
     && chart.every((row, index) => index === 0 || row.size > chart[index - 1].size);
   const comparisonMax = Math.max(100, ...rows.map(row => capped(row.comparison?.quotedPercent) ?? 0), capped(customShare?.quotedPercent) ?? 0);
-  const pool = market?.selectedPool.data;
+  const validChart = chart.filter(point => point.quoted !== null);
+  const first = validChart[0]?.size;
+  const last = validChart.at(-1)?.size;
+  const zoomAvailable = canChart && first !== undefined && last !== undefined && last > first
+    && last - first < (chart.at(-1)!.size - chart[0].size) / 2;
+  const visibleChart = zoom && zoomAvailable ? chart.filter(point => point.size >= first && point.size <= last) : chart;
+  const provenance = customAttempt?.outcome.status === 'ok' && custom?.status === 'ok'
+    ? routeProvenance(customAttempt.outcome.data, evidenceFresh(evidence?.model, now) ? evidence?.model?.data ?? null : null) : [];
   const poolCurrent = pool && market?.selectedPool.expiresAt && Date.parse(market.selectedPool.expiresAt) > now;
   const quoteStatus = execution?.running && !custom ? 'Requesting quote…'
     : custom?.status === 'ok' ? 'Quoted' : custom?.status ? statusText[custom.status] : 'Waiting for a position';
@@ -376,6 +418,10 @@ function Workspace() {
                 <p>{custom?.status === 'identity' ? 'This position is already in USDC.' : !selected ? 'Select an example or search for a token to begin.'
                   : custom?.status === 'no_route' ? 'No full exit route was quoted for this position.'
                   : custom?.status === 'stale' ? 'This quote expired. Analyze again for a current result.'
+                  : custom?.status === 'throttled' ? 'The quote was rate limited.'
+                  : custom?.status === 'unavailable' || custom?.status === 'partial'
+                    ? quoteReason[customAttempt?.outcome.reasonCode ?? ''] ?? 'A usable quote is unavailable.'
+                  : custom?.status === 'unsupported' ? 'This mint or quote response is unsupported.'
                   : execution?.running && !custom ? 'Checking the custom position first.'
                   : custom ? 'Quoted proceeds for the selected position.' : 'Request a read-only quote for this position.'}
                   {custom?.metrics?.referenceUsd && <> From a position valued at {usd(custom.metrics.referenceUsd)}.</>}</p></div>
@@ -394,28 +440,37 @@ function Workspace() {
           </section>
           <section className="curve">
             <Title title="How size changes your exit" subtitle={referenceAxis ? 'Quoted proceeds vs. reference value' : 'Quoted proceeds by position size'} />
-            {canChart ? <><ExitChart points={chart} usd={referenceAxis} />
+            {canChart ? <><ExitChart points={visibleChart} usd={referenceAxis} />
               <div className="legend"><span><i className="quoted-key" />Quoted USDC</span>{referenceAxis && <span><i className="reference-key" />Position value · nominal USD</span>}</div></>
               : <div className="chart-empty"><span className="curve-mark" aria-hidden="true">⌁</span>
                 <strong>{cohort?.state === 'no_route' ? 'No full exit route quoted at the tested sizes'
                   : cohort?.state === 'single' ? 'One current quote' : rows.length && !execution?.running ? 'No comparable curve available' : 'Compare actual quoted points'}</strong>
                 <p>{cohort?.state === 'single' ? 'The numerical table shows the observation.' : 'A curve appears when at least two positions have usable quotes.'}</p></div>}
+            {zoomAvailable && <button type="button" className="inline-link evidence-refresh" aria-pressed={zoom}
+              onClick={() => setZoom(!zoom)}>{zoom ? 'Show all requested sizes' : 'Zoom to current quotes'}</button>}
+            {zoom && zoomAvailable && <p className="muted">Zoomed to the range of usable points. The table shows every requested size.</p>}
+            {rows.length > 0 && <p className="muted table-scroll-tip">Scroll the table sideways for size effects and status.</p>}
             {rows.length > 0 && <div className="table-wrap" tabIndex={0} role="region" aria-label="Numerical quote comparison">
               <table><thead><tr><th scope="col">Position</th><th scope="col">Quote · USDC</th><th scope="col">Value gap</th><th scope="col">Size effect</th><th scope="col">Status</th></tr></thead>
                 <tbody>{rows.slice().sort((a, b) => a.amountAtomic < b.amountAtomic ? -1 : a.amountAtomic > b.amountAtomic ? 1 : 0)
                   .map(row => <tr key={String(row.amountAtomic)} className={row.amountAtomic === execution?.position.amountAtomic ? 'custom-row' : undefined}>
                   <th scope="row" title={row.position?.tokens + ' tokens'}>{referenceAxis ? usd(row.position?.referenceUsd) : amount(row.position?.tokens, 18)}</th>
-                  <td title={row.point?.metrics?.proceedsUsdc}>{amount(row.point?.metrics?.proceedsUsdc, 6)}</td>
+                  <td title={row.point?.metrics?.proceedsUsdc}>{amount(row.point?.metrics?.proceedsUsdc, 6)}
+                    {row.point && row.point.status !== 'ok' && <small className="mobile-quote-status">
+                      {quoteReason[row.observation?.reasonCode ?? ''] ?? 'See status'}</small>}</td>
                   <td><div className="gap-cell"><span className={row.point?.metrics?.shortfallPercent?.startsWith('-') ? 'positive' : 'gap'}>
                     {percent(row.point?.metrics?.shortfallPercent)}</span>{row.comparison && <ShareBar share={row.comparison} scale={comparisonMax} />}</div></td>
                   <td>{percent(row.point?.degradationPercent)}</td>
-                  <td>{row.point?.status === 'ok' ? 'Quoted' : row.point ? statusText[row.point.status] : execution?.running ? 'Pending' : 'Unobserved'}</td>
+                  <td>{row.point?.status === 'ok' ? 'Quoted' : row.point ? statusText[row.point.status] : execution?.running ? 'Pending' : 'Unobserved'}
+                    {row.observation?.reasonCode && quoteReason[row.observation.reasonCode]
+                      && <small className="quote-reason">{quoteReason[row.observation.reasonCode]}</small>}</td>
                 </tr>)}</tbody></table>
             </div>}
             {execution && <div className="coverage" aria-live="polite">
               <p>{cohort?.points.filter(point => point.status === 'ok').length ?? 0}/{rows.length} current quotes
                 {cohort?.spanMs != null ? ' · ' + (cohort.spanMs / 1000).toFixed(1) + 's collection span' : ''}
                 {cohort?.routesDiffer ? ' · Routes differ' : ''}</p>
+              {cohort?.routesDiffer && <p>Size effects compare observed quotes across routes.</p>}
               {rows.some(row => row.comparison) && <p>Bars show the quoted share of each position. {comparisonMax > 100 && 'Marker = 100%'}</p>}
               {cohort && !execution.running && <p>{execution.timedOut
                 ? 'The analysis window ended before all sizes returned. The threshold is unavailable.' : thresholdText(cohort.threshold)}</p>}
@@ -438,10 +493,19 @@ function Workspace() {
               {customAttempt.outcome.data.slippageBps !== undefined && ' · Tolerance ' + customAttempt.outcome.data.slippageBps + ' bps'}
               {customAttempt.outcome.data.priceImpactPercent !== undefined && ' · Provider impact ' + customAttempt.outcome.data.priceImpactPercent + '%'}
             </p>}
+            {customAttempt?.outcome.status === 'ok' && custom?.status === 'ok' && <div className="route-provenance">
+              <h3>Route provenance</h3>
+              {provenance.length ? <ol>{provenance.map((leg, index) => <li key={index}>
+                {leg.label ?? 'Route leg'} · <span title={leg.inputMint}>{short(leg.inputMint)}</span> → <span title={leg.outputMint}>{short(leg.outputMint)}</span>
+                {' · '}{leg.match === 'verified' ? 'Verified pool match' : leg.match === 'conflict' ? 'Pool and asset identities conflict'
+                  : leg.match === 'unknown' ? 'Pool identifier unknown' : 'Unmatched or unverified pool'}
+              </li>)}</ol> : <p>{customAttempt.outcome.data.router ? 'Router-level information only.' : 'Route metadata unavailable.'}</p>}
+              <p>Native-output simulations and routed USDC quotes use different output assets unless the route establishes the same pool and asset.</p>
+            </div>}
           </details>}
           <p className="source-links">Nominal comparison assumes 1 USDC = $1. <a href="https://www.coingecko.com/en/api/">CoinGecko reference</a> · <a href="https://jup.ag/">Quote source</a> · <a href="https://explorer.solana.com/">Mint verification</a></p>
           </div>
-          <section className="panel pool">
+          <div className="evidence-column"><section className="panel pool">
             <Title title="Pool liquidity" subtitle={pool ? (pool.dexName ?? pool.dexId ?? 'Selected pool') : 'Indexed reserves for the selected pool'}
               right={pool ? <span className="status">{poolCurrent ? 'Indexed' : 'Stale'}</span> : null} />
             {pool ? <><div className="pool-total">{usd(pool.indexedTvlUsd)}</div><p className="muted">Indexed pool TVL</p>
@@ -456,6 +520,13 @@ function Workspace() {
               <a href="https://www.coingecko.com/en/api/">CoinGecko API</a> <span>·</span> <a href="https://www.geckoterminal.com/">GeckoTerminal</a>
               {pool && <><span>·</span><a href={'https://www.geckoterminal.com/solana/pools/' + pool.poolAddress}>View pool</a></>}</p>
           </section>
+          {evidencePool && selected && <MarketEvidence result={evidence} loading={evidenceQuery.isFetching} now={now}
+            target={selected.mint} label={selectedSymbol} refresh={() => { void evidenceQuery.refetch(); }} />}
+          </div>
+          {evidencePool && <StressLab key={selected.mint + ':' + evidencePool + ':' + (evidence?.model?.retrievedAt ?? '')}
+            result={evidence} now={now} loading={evidenceQuery.isFetching}
+            input={normalized?.status === 'ok' ? normalized.amountAtomic : null} label={selectedSymbol}
+            refresh={() => { void evidenceQuery.refetch(); }} preset={() => select(simulationPreset, simulationPreset)} />}
         </div>}
       </main>
       <footer className={!selected ? 'welcome-footer' : undefined}><span>Market data · <a href="https://www.coingecko.com/en/api/">CoinGecko API</a> · <a href="https://www.geckoterminal.com/">GeckoTerminal</a></span>
@@ -466,6 +537,9 @@ function Workspace() {
       <h3>Position value</h3><p>The normalized token quantity is multiplied by a frozen CoinGecko reference price. Amounts are checked against verified mint supply.</p>
       <h3>Estimated exit value</h3><p>Jupiter quotes the full amount in USDC without a wallet or trade. The signed gap compares quoted proceeds at nominal USDC parity with the reference valuation. Fees are shown separately when supplied.</p>
       <h3>Compare sizes</h3><p>Each bar represents the quoted share of its own reference value. A 10% gap crossing is shown only for a fresh, comparable bracket with no missing point inside it. Estimates can change as routes and market conditions change.</p>
+      <h3>Liquidity Stress Lab</h3><p>The verified integer model holds the starting reserve ratio approximately constant after atomic flooring.
+        An observed CoinGecko removal can anchor a new hypothetical using a selected asset and its current tracked reserve.
+        Historical percentages require independently verified historical balances.</p>
       <p className="source-links"><a href="https://www.coingecko.com/en/api/">CoinGecko API</a> · <a href="https://www.geckoterminal.com/">GeckoTerminal</a> · <a href="https://jup.ag/">Jupiter</a> · <a href="https://explorer.solana.com/">Solana</a></p>
     </dialog>
   </div>;

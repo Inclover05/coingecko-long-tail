@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Redis } from '@upstash/redis';
 
 export class ServiceError extends Error {
-  constructor(readonly code: 'THROTTLED' | 'UNAVAILABLE' | 'TIMEOUT' | 'INVALID' | 'UNSUPPORTED',
+  constructor(readonly code: 'THROTTLED' | 'UNAVAILABLE' | 'TIMEOUT' | 'INVALID' | 'UNSUPPORTED' | 'ENTITLEMENT_REQUIRED',
     readonly retryAfter = 0) { super(code); }
 }
 

@@ -32,7 +32,7 @@ Primary: prospective and existing retail traders of long-tail Solana tokens, usi
 
 ## 2. Scope and priorities
 
-P0 is required for MVP. P1 is attempted only after P0 passes acceptance and deployment checks. P2 is explicitly deferred until core delivery is secure.
+P0 is required for MVP. F16 wallet functionality and F17 supplementary features are excluded for this hackathon.
 
 | ID | Priority | Requirement |
 |---|---|---|
@@ -51,7 +51,7 @@ P0 is required for MVP. P1 is attempted only after P0 passes acceptance and depl
 | F13 | P0 | Progressive loading, freshness, source labels, failure states and responsive accessible UI |
 | F14 | P0 | Shared provider rate coordination, short caches, bounded requests, server-only secrets |
 | F15 | P0 | Reproducible deployment, evidence-based demo and linked attribution |
-| F16 | P1 | Optional public wallet-address balance prefill, then wallet connection if time permits |
+| F16 | Excluded | Public wallet balance lookup and wallet connection |
 | F17 | P2 | Supplementary holder PnL with explicit coverage; additional stress-model adapters; report export |
 
 Excluded: swap execution, signing, seed phrases/private keys, custom programs, logins, full portfolio manager, background chain indexing, AI chatbot, fraud/rug scores, buy/sell/hold recommendations, universal stress coverage, paid subscriptions. No hidden or disabled controls advertising deferred features.
@@ -69,7 +69,7 @@ Excluded: swap execution, signing, seed phrases/private keys, custom programs, l
 
 ### B. Existing holder
 
-Same journey using the token-amount toggle; no wallet connection required. If P1 is implemented, paste a public address or connect an available wallet only to select one holding and prefill the exact RPC-derived quantity. Never request a signature or transaction. Keep the manual path equally capable. Clear imported state when changing address, disconnecting or switching accounts. Do not persist addresses unnecessarily.
+Use the token-amount toggle and enter the quantity manually.
 
 ### C. Judge / first-time visitor
 
@@ -128,7 +128,7 @@ Keep previously successful modules available with visible timestamps. Failed quo
 
 ### F13–F15: Product reliability and presentation
 
-- Visual hierarchy: answer first, then evidence, then stress details; desktop and mobile, keyboard-operable inputs, clear focus, readable micro-cap data and accessible table equivalent for charts. No dead controls; show wallet entry only after implementation. Use compact `Indexed`/`RPC verified`, `Quoted`, `Estimated`/`Interpolated`, `Simulated` and `Recorded` labels with provenance. Avoid green “safe” or red “fraud” verdicts.
+- Visual hierarchy: answer first, then evidence, then stress details; desktop and mobile, keyboard-operable inputs, clear focus, readable micro-cap data and accessible table equivalent for charts. Avoid dead controls. Use compact `Indexed`/`RPC verified`, `Quoted`, `Estimated`/`Interpolated`, `Simulated` and `Recorded` labels with provenance. Avoid green “safe” or red “fraud” verdicts.
 - Show one concise timestamp per module, with provider/retrieval details available in expansion; preserve both separately in data. Show stale state at expiry and a refresh control; use bounded TTL, stale-state handling, request identity and cancellation. Parallelize independent CoinGecko/RPC calls; shared atomic Jupiter budget and per-client throttling across deployed instances; fail closed on coordinator failure for uncached provider calls. Retry with bounded backoff, not an uncontrolled queue. Confirm quotas/hosting terms in ARCHITECTURE.md. Target progressive useful content in a few seconds on typical connection; measure actual latency under cold/warm and 2–3 simultaneous clients rather than guarantee timing.
 - Keys server-only; never accept arbitrary proxy URL, expose credentials or log full auth headers. Fresh repository, ignored secret files, secret-scan history and built assets. Use the existing locally configured credentials. Keep them server-only.
 - Place linked attribution near data: [Powered by CoinGecko API](https://www.coingecko.com/en/api/) and/or [On-chain data provided by GeckoTerminal](https://www.geckoterminal.com/) consistent with guide; separate Jupiter quote and Solana RPC source labels. No logo edits or implied endorsement. No public raw API dumps or recorded fixtures without permission; prefer clearly synthetic test fixtures where redistribution is unclear.
@@ -140,7 +140,7 @@ Keep previously successful modules available with visible timestamps. Failed quo
 
 Three-minute narrative: show deep control, thin-liquidity/confirmed no-route example (if live conditions still support it), then a verified supply-valid stress preset and an observed/interpolated threshold only if valid. Use live results where possible; recorded examples explicitly labeled and permitted. The Dec 3 BTV $5,000 test exceeded inferred supply and is not a product-valid demo; even $250 may exceed estimated outside-pool supply. Recheck actual RPC supply and choose a realistic amount. The GLIDEPUP and LEAN observations are historical, not claims about today's market. Do not force outcomes for narrative effect.
 
-Required deliverables per official listing: live app/demo URL, public GitHub repo, publicly viewable video ≤3 minutes, README with setup, `.env.example` without real keys, CoinGecko usage and Solana usage sections, 2–4 screenshots/GIFs, attribution near data. Only one track. Build during contest; no reskinned Builder Kit. Record actual deadline and timezone before submission. Internal target Dec 14; early deployment by Dec 6–7; no P1 work before P0 acceptance.
+Required deliverables per official listing: live app/demo URL, public GitHub repo, publicly viewable video ≤3 minutes, README with setup, `.env.example` without real keys, CoinGecko usage and Solana usage sections, 2–4 screenshots/GIFs, attribution near data. Only one track. Build during contest; no reskinned Builder Kit. Record actual deadline and timezone before submission. Internal target Dec 14; early deployment by Dec 6–7.
 
 ## 6. Evidence and decisions to carry into the other four specs
 

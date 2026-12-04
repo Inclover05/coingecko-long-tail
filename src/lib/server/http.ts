@@ -64,14 +64,14 @@ export async function readInput<T extends z.ZodType>(request: Request, schema: T
   }
 }
 
-type Route = 'search' | 'market' | 'quote';
+type Route = 'search' | 'market' | 'quote' | 'evidence';
 type HttpResult = { body: unknown; status?: number; retryAfter?: number };
 
 export async function handleRequest<T>(request: Request, route: Route, parse: (signal: AbortSignal) => T | Promise<T>,
   run: (coordinator: Coordinator, input: NonNullable<T>, client: string) => Promise<HttpResult>) {
   const requestId = randomUUID();
   const begin = Date.now();
-  const duration = route === 'search' ? 10_000 : 12_000;
+  const duration = route === 'search' ? 10_000 : route === 'evidence' ? 19_000 : 12_000;
   const deadline = begin + duration;
   const signal = AbortSignal.any([AbortSignal.timeout(duration), request.signal]);
   let coordinator: Coordinator | undefined;
@@ -86,7 +86,7 @@ export async function handleRequest<T>(request: Request, route: Route, parse: (s
     if (input === null || input === undefined) throw new BodyError(400);
     coordinator = new Coordinator(signal, deadline);
     const client = clientBucket(request.headers);
-    const caps = { search: [15, 90], market: [8, 60], quote: [24, 120] } as const;
+    const caps = { search: [15, 90], market: [8, 60], quote: [24, 120], evidence: [5, 35] } as const;
     await coordinator.limit([['request:' + route + ':' + client, 60_000, caps[route][0]],
       ['request:' + route + ':all', 60_000, caps[route][1]]]);
     const result = await run(coordinator, input, client);

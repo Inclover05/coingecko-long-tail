@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { address, analysisId, boundedText, count, coverage, decimalString, nonnegativeAmount, observation, percentage } from './common';
+import { address, analysisId, boundedText, count, coverage, decimalString, nonnegativeAmount, observation, percentage, timestamp } from './common';
+import { modelState } from './model';
 
 const eventCoverage = coverage.safeExtend({
   termination: z.enum(['exhausted', 'truncated', 'failed']),
@@ -27,6 +28,7 @@ const holder = z.strictObject({
   rank: z.number().int().min(1).max(20), entityId: boundedText(128).nullable(), address,
   entityKind: z.enum(['owner', 'token_account', 'unknown']), supplyPercent: percentage,
   classification: z.enum(['verified_vault', 'verified_authority', 'unknown']),
+  label: boundedText(100).nullable().optional(),
 });
 const holders = z.strictObject({
   status: z.enum(['ok', 'partial']), denominator: z.literal('provider_supply'),
@@ -38,10 +40,16 @@ const holders = z.strictObject({
 const liquidity = z.strictObject({
   status: z.enum(['ok', 'partial']), outputMint: address, coverage: eventCoverage,
   validRows: count(60), addedNative: nonnegativeAmount, removedNative: nonnegativeAmount, netNative: decimalString,
+  events: z.array(z.strictObject({ id: boundedText(300), timestamp, tx: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/).nullable(),
+    kind: z.enum(['add', 'remove']), usd: nonnegativeAmount.nullable(),
+    legs: z.array(z.strictObject({ mint: address, amount: nonnegativeAmount })).length(2),
+  })).max(8).optional(),
 }).refine(value => value.validRows > 0 && value.validRows <= value.coverage.retained && (value.coverage.rows ?? 0) <= 60);
 
 const vaultTags = z.array(z.strictObject({ mint: address, address, verifiedAuthority: address.nullable() })).max(20);
 export const evidenceResult = z.strictObject({
   analysisId, mint: address, poolAddress: address,
   trades: observation(trades), holders: observation(holders), liquidity: observation(liquidity), vaultTags: observation(vaultTags),
-}).refine(value => !value.vaultTags.data || value.vaultTags.data.every(vault => vault.mint === value.mint));
+  model: observation(modelState).optional(),
+}).refine(value => (!value.vaultTags.data || value.vaultTags.data.every(vault => vault.mint === value.mint))
+  && (!value.model?.data || value.model.data.poolAddress === value.poolAddress && value.model.data.inputMint === value.mint));

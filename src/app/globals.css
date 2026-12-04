@@ -184,3 +184,38 @@ footer button { min-height: 44px; }
   .skeleton { animation: soft-pulse 1.25s ease-in-out infinite alternate; background: var(--field); border-radius: 7px; }
   @keyframes soft-pulse { from { opacity: .55; } to { opacity: 1; } }
 }
+.evidence-column { display: grid; gap: 16px; min-width: 0; }
+.evidence-block { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.evidence-block h3, .stress-lab h3, .route-provenance h3 { font-weight: 650; font-size: 13px; margin-bottom: 4px; }
+.evidence-block p:not(.muted) { font-size: 13px; overflow-wrap: anywhere; }
+.evidence-block p.evidence-value { font-size: 28px; letter-spacing: -.025em; }
+.evidence-stamp { margin-top: 5px; }
+.evidence-metrics { margin: 6px 0; }
+.evidence-metrics > div { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.evidence-list, .route-provenance ol { font-size: 12px; padding-inline-start: 17px; }
+.evidence-list li, .route-provenance li { padding-bottom: 5px; }
+.evidence-refresh { min-height: 44px; font-size: 12px; }
+.stress-lab { grid-column: 1 / -1; }
+.stress-grid { display: grid; grid-template-columns: minmax(220px,.7fr) minmax(0,1.3fr); gap: 24px; align-items: center; margin: 15px 0; }
+.stress-controls { border-right: 1px solid var(--line); padding-right: 23px; min-width: 0; }
+.stress-controls label { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.stress-controls output { color: var(--accent); font-weight: 650; }
+.stress-controls input[type="range"] { display: block; width: 100%; min-height: 44px; accent-color: var(--accent); }
+.stress-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.stress-results { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; }
+.stress-results dd { font-size: clamp(17px,2.4vw,33px); line-height: 1.2; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.stress-lab > p.muted { margin-top: 6px; }
+.event-anchors { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 10px; }
+.event-anchor { margin-bottom: 9px; }
+.event-anchor .stress-presets { margin-top: 4px; }
+.event-anchor .chip { white-space: normal; }
+.event-anchor .chip:disabled { opacity: .65; }
+.quote-reason, .mobile-quote-status { display: block; max-width: 158px; white-space: normal; line-height: 1.2; }
+.mobile-quote-status, .table-scroll-tip { display: none; }
+@media (max-width: 740px) {
+  .table-scroll-tip, .mobile-quote-status { display: block; }
+  .mobile-quote-status { margin-top: 3px; max-width: 92px; }
+  .stress-grid { grid-template-columns: minmax(0,1fr); gap: 15px; }
+  .stress-controls { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 10px; }
+  .stress-results { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

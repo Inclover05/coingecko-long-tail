@@ -134,7 +134,7 @@ function indexedToken(coordinator: Coordinator, mint: string) {
   });
 }
 
-function indexedPool(coordinator: Coordinator, pool: string) {
+export function indexedPool(coordinator: Coordinator, pool: string) {
   type Data = ReturnType<typeof parsePoolResponse>;
   return coordinator.cached<{ data: Data; retrievedAt: string; observedAt: null; expiresAt: string }>('gecko:pool:' + pool, alive, async lease => {
     const response = await gecko(coordinator, 'pool', pool, { lease });
