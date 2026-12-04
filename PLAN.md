@@ -1,7 +1,7 @@
 # PLAN.md — Build and submission roadmap
 
 **Version:** 1.1 | **Date:** 3 December 2026 | **Project:** Solana Exit Liquidity Intelligence (Concept 2B)
-**Authority:** PRD v0.3, CALCULATIONS v0.2, ARCHITECTURE v0.2 (targeted review patch), AGENTS v1.0. **Status:** M0 passed for the protected Preview. M1 is pending explicit authorization.
+**Authority:** PRD v0.3, CALCULATIONS v0.2, ARCHITECTURE v0.2 (targeted review patch), AGENTS v1.0. **Status:** M0 passed for the protected Preview. M1 passed the local implementation and regression gate. M2 is pending explicit authorization.
 **Track:** CoinGecko Long Tail — Trading & Financial Markets. **Budget:** $0 starting; optional $1–2 contingency only with explicit user approval, no automatic upgrades. **Internal submission:** Dec 14; official cutoff Dec 15, confirm exact timezone/time at setup.
 
 ## 1. Operating rhythm and scope lock
@@ -70,9 +70,18 @@ One repository, one project, one track. P0 F01–F15, P1 F16 only after P0 accep
 
 ## 3. M1 — Pure mathematics and contracts first
 
-- [ ] Implement src/lib/contracts (Zod discriminated result schemas, bounded inputs, integer strings, null/unknown semantics), src/lib/math (pure BigInt/rational and decimal.js, no I/O), src/lib/solana shared validation. Match CALCULATIONS sections 2–6. C01–C34 test names explicit. Test synthetic values for floor conversion, precision boundaries, u64, supply, outside-vault warning, negative shortfall, identity, fee/tolerance fields, adaptive ladder, missing data, interpolation and coverage. Exact equality for atomic units; decimal tolerances specified, not guessed.
-- [ ] Separate continuous reference stress math from integer protocol adapter; C17–C19, C26, C33 do not alone establish real SDK parity. Add pinned official SDK/program vectors in M3; no live verified model flag until parity passes. Test both old/new epoch schedules and slot boundary (normal and warmup handling or unsupported). Keep P1 logic out of P0.
-- [ ] Run gate commands below; check all C01–C34 are executed (not skipped or replaced by snapshot-only assertions); protocol-dependent live checks remain separate. Report failures and resolve before wiring derived financial values into UI.
+- [x] Implement src/lib/contracts (Zod discriminated result schemas, bounded inputs, integer strings, null/unknown semantics), src/lib/math (pure BigInt/rational and decimal.js, no I/O), src/lib/solana shared validation. Match CALCULATIONS sections 2–6. C01–C34 test names explicit. Test synthetic values for floor conversion, precision boundaries, u64, supply, outside-vault warning, negative shortfall, identity, fee/tolerance fields, adaptive ladder, missing data, interpolation and coverage. Exact equality for atomic units; decimal tolerances specified, not guessed.
+- [x] Separate continuous reference stress math from the future integer protocol adapter. C17–C19, C26 and C33 establish reference behavior and eligibility guards. M3 still requires independent pinned SDK/program vectors and production parity. M1 exercises older/newer fee selection and both normal and warmup slot boundaries. P1 remains deferred.
+- [x] Run the gate commands and check that all C01–C34 executed with explicit assertions. Keep protocol-dependent live checks separate. Resolve test failures before wiring derived financial values into the UI.
+
+### M1 evidence — 4 December 2026
+
+- **Implementation.** Continued from `d8d2a37`. Strict Zod request and observation contracts cover bounded inputs, atomic strings, quote-only Jupiter normalization and market/evidence payloads. Shared pure modules cover position sizing and the ladder, nominal USD/USDC valuation and signed shortfall, cohort freshness and interpolation, pool orientation, trade/holder/LP coverage, reference stress and Solana snapshot, epoch and transfer-fee validation. An isolated decimal.js clone uses 100 significant digits for repeating display ratios. Atomic bounds and comparisons use exact BigInt arithmetic. No application route, UI, dependency manifest or lockfile changed.
+- **TypeScript and ESLint.** `npx --no-install tsc --noEmit` and `npm run lint` each exited 0 on the final sources. The initial TypeScript check exposed an overly broad result type on the Jupiter normalizer. Its return type now reflects routed outcomes.
+- **Vitest.** `npx --no-install vitest run --reporter=verbose` exited 0. All 73 tests passed across five files. The verbose output confirms each of C01–C34 passed, alongside 16 contract and boundary tests and 23 existing M0 regressions. Atomic quantities were asserted exactly and the repeating outputs in C09, C18 and C30 were compared at 12 decimal places. The first vector run used a synthetic unknown router without expiry where a documented aggregator was intended. The success fixture now uses `metis`, while an explicit test preserves rejection for an unknown winner without expiry. Expected mathematical results stayed the same.
+- **Build and Playwright.** `npm run build` and `npm run test:e2e` each exited 0. Both existing Playwright checks passed on the final build with one Chromium worker. The initial Playwright server remained on loopback port 3190 after the assertions ran. Identifying and stopping that test process resolved the port collision on the final run.
+- **M0 compatibility and isolation.** The native Node 24 check of the shared M0 Jupiter expiry entry point exited 0 with Node's module-type inference warning. The pre-commit scan found no matches for any of the six configured values in the staged application changes, 10 built client assets or 42 built server assets. Git still ignores `.env.local`, and application source has no Meteora SDK or Anchor imports.
+- **Scope and limits.** M1 used synthetic fixtures and dispatched zero CoinGecko, Jupiter, Solana RPC, Meteora or Upstash requests. Additional spend was $0. GitHub reports the repository as private and Vercel Authentication remains enabled for all deployments. The protected M0 Preview remains the hosted application. Production provider integration and live behavior remain M2/M3 work. The Stress Lab eligibility guard ends at pending protocol parity, with the pinned Meteora SDK confined to development tooling. Independent M3 parity and the dev-only SDK advisory review remain open.
 
 ## 4. M2 — Data infrastructure and Module 1 vertical slice
 
@@ -122,4 +131,4 @@ Use the existing accounts and keep secrets in the ignored `.env.local` or the ho
 
 For the M0 search smoke, pipe `COINGECKO_API_KEY`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN` from the ignored local configuration to the official Vercel CLI via standard input, targeting **Preview** with the Secret type. Confirm the names, target and secret type by metadata before deploying the verified SHA. The M0 search route needs only those three cloud entries. Under **Settings → Deployment Protection**, keep **Vercel Authentication → All Deployments** enabled. Use same-project OIDC for HTTPS tests and account-authenticated CLI logs to locate opaque request IDs. [Vercel environment variables](https://vercel.com/docs/environment-variables) · [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication)
 
-**Next action:** await explicit authorization for M1.
+**Next action:** await explicit authorization for M2.
