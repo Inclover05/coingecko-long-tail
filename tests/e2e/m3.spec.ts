@@ -97,6 +97,15 @@ test('keeps unsupported evidence useful and exposes precise quote reasons', asyn
   await page.goto('/');
   await page.getByRole('button', { name: 'Liquidity simulation', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Select a verified DAMM v2 preset' })).toBeVisible();
+  const position = page.getByLabel('Position size');
+  await expect(position).toHaveValue('150000');
+  expect(await position.evaluate((input: HTMLInputElement) => {
+    const canvas = document.createElement('canvas').getContext('2d');
+    if (!canvas) return false;
+    const style = getComputedStyle(input);
+    canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return canvas.measureText(input.value).width <= input.clientWidth;
+  })).toBe(true);
   await expect(page.getByText('$898.4')).toBeVisible();
   await expect(page.getByRole('slider')).toHaveCount(0);
   await page.getByRole('button', { name: 'Analyse exit value' }).click();

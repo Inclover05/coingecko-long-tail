@@ -44,7 +44,7 @@ function EvidenceStamp({ capture, now }: { capture: Capture | undefined; now: nu
 function EmptySample({ capture, now }: { capture: Capture | undefined; now: number }) {
   const sample = capture?.coverage;
   if (!evidenceFresh(capture, now) || !sample || sample.pages === undefined) return null;
-  return <p className="muted">{sample.pages} pages checked · {sample.rows} indexed rows
+  return <p className="muted">{sample.pages} {sample.pages === 1 ? 'page' : 'pages'} checked · {sample.rows} indexed {sample.rows === 1 ? 'row' : 'rows'}
     {sample.complete === false && ' · incomplete sample'}</p>;
 }
 
@@ -76,7 +76,7 @@ export function MarketEvidence({ result, loading, now, target, label, refresh }:
       {!t && <EmptySample capture={result?.trades} now={now} />}
     </div>
     <div className="evidence-block"><h3>Top holders</h3>
-      {h && <p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included · {h.classifiedRows} chain matches
+      {h && <p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included · {h.classifiedRows} chain {h.classifiedRows === 1 ? 'match' : 'matches'}
         {!!h.classifiedRows && result?.vaultTags.slot && ' at slot ' + result.vaultTags.slot}</p>}
       {(!loading || result) && <EvidenceStamp capture={result?.holders} now={now} />}
     </div>
