@@ -30,6 +30,12 @@ const indexed = { source: 'coingecko' as const };
 const supportedEvents = new Set(['meteora-damm-v2', 'pumpswap']);
 type Timed = ReturnType<typeof clock>;
 
+function sampleCoverage(summary: ReturnType<typeof summarizeTrades> | ReturnType<typeof summarizeLiquidity>) {
+  if (!('coverage' in summary) || !summary.coverage || summary.status === 'ok' || summary.status === 'partial') return {};
+  const { requestedFrom, requestedTo, observedFrom, observedTo, pages, rows, complete } = summary.coverage;
+  return { coverage: { requestedFrom, requestedTo, observedFrom, observedTo, pages, rows, complete } };
+}
+
 function evidenceFailure(error: unknown) {
   return error instanceof ServiceError && error.code === 'ENTITLEMENT_REQUIRED'
     ? { ...analysisFailure('coingecko', new ServiceError('UNSUPPORTED')), status: 'unsupported' as const, reasonCode: 'ENTITLEMENT_REQUIRED' }
@@ -122,7 +128,7 @@ function events(coordinator: Coordinator, poolAddress: string, pair: { input: { 
   type Recent = { id: string; timestamp: string; tx: string | null; kind: 'add' | 'remove'; usd: string | null;
     legs: { mint: string; amount: string }[] };
   return coordinator.cached('evidence:events:' + [poolAddress, pair.input.mint, pair.output.mint].join(':'),
-    (value: Timed & { summary: Summary; recent: Recent[] }) => fresh(value), async lease => {
+    (value: Timed & { summary: Summary; recent: Recent[]; outsideWindow: boolean }) => fresh(value), async lease => {
       const window = windowFor(86_400_000);
       const raw = await fetchPages(coordinator, 'events', poolAddress, window, { lease });
       const parsed = raw.rows.map(entry => {
@@ -137,6 +143,8 @@ function events(coordinator: Coordinator, poolAddress: string, pair: { input: { 
         return { ...eventCore(entry), poolAddress, kind, legs: related ? legs : [], usd: asset(a.volume_in_usd) };
       });
       const summary = summarizeLiquidity(poolAddress, pair.output.mint, window, { status: 'indexed', pagination: raw.pagination, rows: parsed });
+      const outsideWindow = raw.pagination.end === 'exhausted' && parsed.length > 0
+        && parsed.every(event => Number.isFinite(event.occurredAtMs) && event.occurredAtMs < window.startMs);
       const seen = new Set<string>();
       const recent = parsed.sort((a, b) => b.occurredAtMs - a.occurredAtMs).flatMap((event): Recent[] => {
         if (!event.eventId || seen.has(event.eventId) || !event.kind || event.legs.length !== 2
@@ -146,7 +154,7 @@ function events(coordinator: Coordinator, poolAddress: string, pair: { input: { 
           tx: event.transaction && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(event.transaction) ? event.transaction : null,
           kind: event.kind, usd: event.usd, legs: event.legs.map(leg => ({ mint: leg.mint, amount: asset(leg.nativeAmount)! })) }];
       }).slice(0, 8);
-      const value = { ...clock(raw.retrievedAt, 30_000), summary, recent };
+      const value = { ...clock(raw.retrievedAt, 30_000), summary, recent, outsideWindow };
       return { value, ttl: ttlLeft(value) };
     });
 }
@@ -180,12 +188,15 @@ export async function evidence(coordinator: Coordinator, mint: string, poolAddre
   const modelTimes = model ? { retrievedAt: model.retrievedAt, expiresAt: model.expiresAt, observedAt: null, slot: model.slot } : null;
   return evidenceResult.parse({ mint, poolAddress, analysisId,
     trades: t ? { ...indexed, ...times(t), status: t.summary.status,
+      ...sampleCoverage(t.summary),
       data: t.summary.status === 'ok' || t.summary.status === 'partial' ? t.summary : null }
       : evidenceFailure(tradeResult.status === 'rejected' && tradeResult.reason),
     holders: h && holderData ? { ...indexed, ...times(h), status: holderData.status,
       data: holderData.status === 'ok' || holderData.status === 'partial' ? holderData : null }
       : evidenceFailure(holderResult.status === 'rejected' && holderResult.reason),
-    liquidity: l ? { ...indexed, ...times(l), status: l.summary.status,
+    liquidity: l ? { ...indexed, ...times(l), status: l.outsideWindow ? 'empty' : l.summary.status,
+      ...sampleCoverage(l.summary),
+      ...(l.outsideWindow ? { reasonCode: 'OUTSIDE_WINDOW' } : {}),
       data: l.summary.status === 'ok' || l.summary.status === 'partial' ? { ...l.summary, events: l.recent } : null }
       : evidenceFailure(rawEvents.status === 'rejected' && rawEvents.reason),
     vaultTags: model ? { source: 'solana', status: 'ok', data: tags, ...modelTimes } : analysisFailure('solana'),

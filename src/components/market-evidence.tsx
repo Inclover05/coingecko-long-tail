@@ -4,12 +4,14 @@ import { useMemo, useState } from 'react';
 import type { z } from 'zod';
 import type { evidenceResult } from '../lib/contracts/evidence';
 import type { marketResult } from '../lib/contracts/analysis';
+import type { coverage } from '../lib/contracts/common';
 import { modelCurve, scenarioDisplay, historicalScenario } from '../lib/math/damm-v2';
 import { USDC_MINT, WRAPPED_SOL_MINT } from '../lib/solana/validation';
 
 export type Evidence = z.infer<typeof evidenceResult>;
 type Event = NonNullable<NonNullable<Evidence['liquidity']['data']>['events']>[number];
-type Capture = { status: string; reasonCode?: string; expiresAt: string | null; retrievedAt: string | null; observedAt: string | null };
+type Capture = { status: string; reasonCode?: string; expiresAt: string | null; retrievedAt: string | null; observedAt: string | null;
+  coverage?: z.infer<typeof coverage> };
 
 export const evidenceFresh = (capture: Capture | undefined, now: number) =>
   !!capture?.expiresAt && Date.parse(capture.expiresAt) > now;
@@ -18,12 +20,14 @@ function status(capture: Capture | undefined, now: number) {
   if (!capture) return 'Unavailable';
   if (capture.expiresAt && !evidenceFresh(capture, now)) return 'Stale · refresh to update';
   if (capture.reasonCode === 'ENTITLEMENT_REQUIRED') return 'Provider access unavailable for this endpoint';
+  if (capture.reasonCode === 'OUTSIDE_WINDOW') return 'Indexed events are older than this window';
   return ({ unsupported: 'Unsupported', unavailable: 'Unavailable', throttled: 'Rate limited', partial: 'Partial sample',
     empty: 'No observations returned', ok: 'Indexed' } as Record<string, string>)[capture.status] ?? 'Unavailable';
 }
 
 const date = (when: string) => new Date(when).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
-const pct = (value: string | null | undefined) => value == null ? '—' : value.split('.').map((part, i) => i ? part.slice(0, 2) : part).join('.') + '%';
+const pct = (value: string | null | undefined) => value == null ? '—' : /^0\.00\d*[1-9]/.test(value)
+  ? '<0.01%' : value.split('.').map((part, i) => i ? part.slice(0, 2) : part).join('.') + '%';
 function display(value: string | null, max = 9) {
   if (value === null) return '—';
   const [whole, fraction] = value.split('.');
@@ -35,6 +39,13 @@ function EvidenceStamp({ capture, now }: { capture: Capture | undefined; now: nu
   return <p className="muted evidence-stamp">{status(capture, now)}
     {capture?.retrievedAt && <> · Fetched {date(capture.retrievedAt)}</>}
     {capture?.observedAt && <> · Provider update {date(capture.observedAt)}</>}</p>;
+}
+
+function EmptySample({ capture, now }: { capture: Capture | undefined; now: number }) {
+  const sample = capture?.coverage;
+  if (!evidenceFresh(capture, now) || !sample || sample.pages === undefined) return null;
+  return <p className="muted">{sample.pages} pages checked · {sample.rows} indexed rows
+    {sample.complete === false && ' · incomplete sample'}</p>;
 }
 
 const unit = (mint: string, target: string, label: string) =>
@@ -56,19 +67,23 @@ export function MarketEvidence({ result, loading, now, target, label, refresh }:
       {t && <><p className="evidence-value">{t.observedVolumeUsd === null ? '—' : '$' + display(t.observedVolumeUsd, 2)}</p>
         <dl className="evidence-metrics"><div><dt>Buy share of known direction</dt><dd>{pct(t.directionPercent.buy)}</dd></div>
           <div><dt>Volume with known direction</dt><dd>{pct(t.directionPercent.classifiedCoverage)}</dd></div>
+          <div><dt>Buy / sell balance</dt><dd>{pct(t.directionPercent.imbalance)}</dd></div>
           <div><dt>Reported senders</dt><dd>{t.distinctReportedSenders}</dd></div>
           <div><dt>Flagged / unknown volume</dt><dd>{pct(t.anomalyPercent.flagged)} / {pct(t.anomalyPercent.unknown)}</dd></div></dl>
         <p className="muted">{t.coverage.retained} retained of {t.coverage.rows} rows · {t.coverage.pages} pages · {t.coverage.termination}</p>
         <p className="muted">{t.coverage.requestedFrom && date(t.coverage.requestedFrom)} – {t.coverage.requestedTo && date(t.coverage.requestedTo)}</p></>}
       {(!loading || result) && <EvidenceStamp capture={result?.trades} now={now} />}
+      {!t && <EmptySample capture={result?.trades} now={now} />}
     </div>
     <div className="evidence-block"><h3>Top holders</h3>
-      {h && <p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included · {h.classifiedRows} chain matches</p>}
+      {h && <p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included · {h.classifiedRows} chain matches
+        {!!h.classifiedRows && result?.vaultTags.slot && ' at slot ' + result.vaultTags.slot}</p>}
       {(!loading || result) && <EvidenceStamp capture={result?.holders} now={now} />}
     </div>
     <div className="evidence-block"><h3>Pool liquidity events · 24 hours</h3>
       {l && <p>Observed net {display(l.netNative)} {unit(l.outputMint, target, label)} · {l.validRows} valid rows · {l.coverage.termination}</p>}
       {(!loading || result) && <EvidenceStamp capture={result?.liquidity} now={now} />}
+      {!l && <EmptySample capture={result?.liquidity} now={now} />}
     </div>
     {(t || h || l?.events?.length) && <details onToggle={event => setDetails(event.currentTarget.open)}>
       <summary>View sample coverage and sources</summary>
@@ -144,7 +159,8 @@ export function StressLab({ result, now, loading, input, label, refresh, preset,
         {' · after reduction $'}{display(values.indicativeUsd[1], 6)} · CoinGecko price retrieved {date(price.retrievedAt)}</p>}
       <p className="muted">Verified DAMM v2 compounding model · <a href={'https://explorer.solana.com/address/' + model.poolAddress}>Pool account</a>
         {' · Slot '}{model.slot}{' · '}{date(model.retrievedAt)}</p>
-      <p className="muted">Fixed input of {input?.toString()} atomic units. Both reserves scale proportionally before the hypothetical trade. Routing and market price changes are outside this model.</p>
+      <p className="muted">Fixed input of {input?.toString()} atomic units. Proportional scaling preserves the starting reserve ratio before integer rounding.
+        A real withdrawal or sell-off can also change prices and routes.</p>
       <div className="event-anchors">
         <h3>Anchor to an observed removal</h3>
         {withdrawals.length === 0 ? <p className="muted">No usable recent removal is available for this verified pool.</p>

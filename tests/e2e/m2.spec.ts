@@ -84,6 +84,11 @@ for (const { width, height, label } of [{ width: 1440, height: 1080, label: 'des
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (label === 'desktop') {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.setViewportSize({ width, height });
+    }
     await page.evaluate(() => {
       const banner = document.createElement('p');
       banner.textContent = 'Synthetic QA fixture · sample data';

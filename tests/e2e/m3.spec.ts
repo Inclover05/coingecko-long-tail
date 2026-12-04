@@ -102,3 +102,27 @@ test('keeps unsupported evidence useful and exposes precise quote reasons', asyn
   await page.getByRole('button', { name: 'Analyse exit value' }).click();
   await expect(page.getByRole('cell', { name: /Unavailable.*Quote expiry could not be verified/ }).first()).toBeVisible();
 });
+
+test('cancels obsolete market evidence while preserving the newer pool result', async ({ page }) => {
+  await setup(page);
+  let release: () => void = () => {};
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/analyze/evidence', async route => {
+    if (route.request().postDataJSON().mint !== target) return route.fallback();
+    await pending;
+    await route.fulfill({ status: 503, json: { status: 'unavailable' } }).catch(() => undefined);
+  });
+  await page.goto('/');
+  const started = page.waitForRequest(request => request.url().endsWith('/api/analyze/evidence'));
+  await page.getByRole('button', { name: 'Liquidity simulation', exact: true }).click();
+  const obsolete = await started;
+  const cancelled = page.waitForEvent('requestfailed', { predicate: request => request === obsolete });
+  try {
+    await page.getByRole('button', { name: 'Thin pool', exact: true }).click();
+    expect((await cancelled).failure()?.errorText).toMatch(/ABORTED|CANCELLED/);
+    await expect(page.getByRole('button', { name: 'Select a verified DAMM v2 preset' })).toBeVisible();
+    await expect(page.getByText('$898.4')).toBeVisible();
+  } finally {
+    release();
+  }
+});

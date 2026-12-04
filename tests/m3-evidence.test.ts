@@ -92,6 +92,23 @@ it('distinguishes empty event coverage from unsupported DEXes and preserves hold
     included: [{ classification: 'verified_vault' }, { classification: 'unknown', label: 'Provider entity' }] });
 });
 
+it('keeps dated out-of-window liquidity rows out of the observed sample and reports the coverage', async () => {
+  vi.mocked(indexedPool).mockResolvedValue(branch('pumpswap'));
+  vi.mocked(gecko).mockImplementation(async (_coord, resource) => ({
+    retrievedAt: clock(), httpStatus: 200,
+    body: resource === 'holders' ? { data: { attributes: { holders: [] } } } : {
+      data: resource === 'events' ? [{ id: 'solana_old', attributes: {
+        block_timestamp: new Date(Date.now() - 2 * 86_400_000).toISOString(), kind: 'remove',
+        base_token_address: target, quote_token_address: USDC_MINT, base_token_amount: '1', quote_token_amount: '1',
+      } }] : [],
+      meta: { next_cursor: null },
+    },
+  }));
+  const result = await evidence(mockedCoordinator(), target, pool, 'window');
+  expect(result.liquidity).toMatchObject({ status: 'empty', reasonCode: 'OUTSIDE_WINDOW', data: null,
+    coverage: { complete: true, pages: 1, rows: 1 } });
+});
+
 it('matches exact pool-and-asset identity while retaining conflicting, unmatched and multi-leg information', () => {
   const facts = quoteFacts.parse({ inputMint: target, outputMint: USDC_MINT, inputAtomic: '100', outputAtomic: '90', router: 'metis',
     swapMode: order(100n, 90n).swapMode, route: [
