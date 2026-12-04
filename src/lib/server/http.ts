@@ -1,0 +1,109 @@
+import 'server-only';
+
+import { createHmac, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import type { z } from 'zod';
+import { Coordinator, ServiceError } from './coordination';
+
+const noStore = { 'Cache-Control': 'private, no-store' };
+const cap = 8 * 1024;
+
+function originAllowed(request: Request) {
+  const supplied = request.headers.get('origin');
+  if (supplied === null) return true;
+  const url = new URL(request.url);
+  if (process.env.VERCEL === '1') {
+    return [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].some(host => host && supplied === 'https://' + host);
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'];
+  return supplied === url.origin || (loopback.includes(url.hostname)
+    && loopback.some(host => supplied === url.protocol + '//' + host + (url.port ? ':' + url.port : '')));
+}
+
+export function clientBucket(headers: Headers) {
+  const salt = process.env.RATE_LIMIT_SALT;
+  if (process.env.VERCEL !== '1' || !salt) return 'anonymous';
+  const ip = headers.get('x-vercel-forwarded-for')?.trim();
+  if (!ip || !isIP(ip)) return 'anonymous';
+  return createHmac('sha256', salt).update(ip).digest('hex');
+}
+
+class BodyError extends Error {
+  constructor(readonly status: 400 | 413 | 415) { super('Invalid request'); }
+}
+
+export async function readInput<T extends z.ZodType>(request: Request, schema: T, signal: AbortSignal): Promise<z.infer<T>> {
+  if (!/^application\/json(?:\s*;\s*charset\s*=\s*"?utf-8"?)?$/i.test(request.headers.get('content-type')?.trim() ?? '')) {
+    throw new BodyError(415);
+  }
+  if (Number(request.headers.get('content-length')) > cap) throw new BodyError(413);
+  if (!request.body) throw new BodyError(400);
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const abort = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', abort, { once: true });
+  let input = '';
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > cap) { abort(); throw new BodyError(413); }
+      input += decoder.decode(chunk.value, { stream: true });
+    }
+    signal.throwIfAborted();
+    return schema.parse(JSON.parse(input + decoder.decode()));
+  } catch (error) {
+    if (error instanceof BodyError || signal.aborted) throw error;
+    throw new BodyError(400);
+  } finally {
+    signal.removeEventListener('abort', abort);
+    reader.releaseLock();
+  }
+}
+
+type Route = 'search' | 'market' | 'quote';
+type HttpResult = { body: unknown; status?: number; retryAfter?: number };
+
+export async function handleRequest<T>(request: Request, route: Route, parse: (signal: AbortSignal) => T | Promise<T>,
+  run: (coordinator: Coordinator, input: NonNullable<T>, client: string) => Promise<HttpResult>) {
+  const requestId = randomUUID();
+  const begin = Date.now();
+  const duration = route === 'search' ? 10_000 : 12_000;
+  const deadline = begin + duration;
+  const signal = AbortSignal.any([AbortSignal.timeout(duration), request.signal]);
+  let coordinator: Coordinator | undefined;
+  const json = (body: unknown, status = 200, retryAfter?: number) => Response.json(
+    { ...(typeof body === 'object' && body !== null ? body : {}), requestId }, {
+      status, headers: { ...noStore, ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}) },
+    },
+  );
+  try {
+    if (!originAllowed(request)) throw new BodyError(400);
+    const input = await parse(signal);
+    if (input === null || input === undefined) throw new BodyError(400);
+    coordinator = new Coordinator(signal, deadline);
+    const client = clientBucket(request.headers);
+    const caps = { search: [15, 90], market: [8, 60], quote: [24, 120] } as const;
+    await coordinator.limit([['request:' + route + ':' + client, 60_000, caps[route][0]],
+      ['request:' + route + ':all', 60_000, caps[route][1]]]);
+    const result = await run(coordinator, input, client);
+    return json(result.body, result.status, result.retryAfter);
+  } catch (error) {
+    if (error instanceof BodyError) return json({ status: 'invalid' }, error.status);
+    if (error instanceof ServiceError) {
+      if (error.code === 'THROTTLED') return json({ status: 'throttled', reasonCode: error.code }, 429, Math.max(1, error.retryAfter));
+      if (error.code === 'INVALID') return json({ status: 'invalid', reasonCode: error.code }, 400);
+      if (error.code === 'UNSUPPORTED') return json({ status: 'unsupported', reasonCode: error.code }, 200);
+    }
+    return json({ status: 'unavailable', reasonCode: signal.aborted || (error instanceof ServiceError && error.code === 'TIMEOUT')
+      ? 'TIMEOUT' : 'UNAVAILABLE' }, 503);
+  } finally {
+    if (coordinator && process.env.VERCEL === '1') console.info('exitdepth request', {
+      requestId, route, elapsedMs: Date.now() - begin, redisRequests: coordinator.redisRequests,
+      redisCommandsUpperBound: coordinator.redisCommandsUpperBound, starts: coordinator.starts,
+    });
+  }
+}

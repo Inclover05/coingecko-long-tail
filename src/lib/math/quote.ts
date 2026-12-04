@@ -25,6 +25,7 @@ function displayMetrics(metrics: ReturnType<typeof quoteRatios>) {
   return {
     proceedsUsdc: formatDecimal(metrics.proceedsUsdc),
     referenceUsd: formatNullable(metrics.referenceUsd),
+    tokenQuantity: formatDecimal(metrics.tokens),
     differenceUsd: formatNullable(metrics.differenceUsd),
     shortfallPercent: formatNullable(metrics.shortfall),
     effectiveUsdcPerToken: formatDecimal(metrics.effectivePrice),
@@ -32,6 +33,27 @@ function displayMetrics(metrics: ReturnType<typeof quoteRatios>) {
     usdPerUsdc: NOMINAL_USD_PER_USDC,
     conversion: 'nominal_parity',
   } as const;
+}
+
+export function comparisonShare(proceedsUsdc: string, referenceUsd: string) {
+  const quoted = positiveDecimal(proceedsUsdc);
+  const reference = positiveDecimal(referenceUsd);
+  if (!quoted || !reference) return null;
+  const quotedPercent = percent(quoted, reference)!;
+  const full = ratio(100n);
+  const above = compare(quotedPercent, full) > 0;
+  return {
+    quotedPercent: formatDecimal(quotedPercent),
+    gapPercent: formatDecimal(above ? ratio(0n) : subtract(full, quotedPercent)),
+    excessPercent: formatDecimal(above ? subtract(quotedPercent, full) : ratio(0n)),
+  };
+}
+
+export function ladderPosition(amountAtomic: bigint, decimals: number, reference: string | null) {
+  if (!parseU64(amountAtomic.toString()) || !supportedDecimals(decimals)) return null;
+  const units = ratio(amountAtomic, 10n ** BigInt(decimals));
+  const price = positiveDecimal(reference);
+  return { tokens: formatDecimal(units), referenceUsd: price ? formatDecimal(multiply(units, price)) : null };
 }
 
 export function quoteMetrics(facts: QuoteFacts | null, decimals: number, referencePriceUsd: string | null) {

@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as market } from '../src/app/api/analyze/market/route';
+import { GET as search } from '../src/app/api/search/route';
+import { POST as quote } from '../src/app/api/analyze/quote/route';
+import { Coordinator } from '../src/lib/server/coordination';
+import { getVerifiedMintState } from '../src/lib/server/analysis';
+import { clientBucket } from '../src/lib/server/http';
+import { decodeMint, parsePoolResponse, parseRpcJson, parseSearch, providerRetrySeconds } from '../src/lib/server/providers';
+import { pool, target, vaultA } from './m1-fixtures';
+import { TOKEN_PROGRAM, USDC_MINT } from '../src/lib/solana/validation';
+
+const redis = vi.hoisted(() => ({ eval: vi.fn(), get: vi.fn(), set: vi.fn(), pttl: vi.fn() }));
+vi.mock('@upstash/redis', () => ({ Redis: class { eval = redis.eval; get = redis.get; set = redis.set; pttl = redis.pttl; } }));
+const origin = 'http://localhost';
+const controller = () => new AbortController();
+const coordinator = (signal = controller().signal, deadline = Date.now() + 12_000) => new Coordinator(signal, deadline);
+const request = (body: unknown, headers: Record<string, string> = { 'Content-Type': 'application/json' }) =>
+  new Request(origin + '/api/analyze/quote', { method: 'POST', headers, body: JSON.stringify(body) });
+const input = { mint: target, amountAtomic: '10', analysisId: 'm2-test' };
+const mintAccount = (decimals = 6) => ({ owner: TOKEN_PROGRAM, executable: false, data: { parsed: {
+  type: 'mint', info: { isInitialized: true, decimals, supply: '1000', mintAuthority: null },
+} } });
+const relationship = (id: string) => ({ data: { id } });
+const rawPool = { id: 'solana_' + pool, attributes: { address: pool, reserve_in_usd: '125',
+  base_token_balance: '42.2', quote_token_balance: '75', base_token_liquidity_usd: '50', quote_token_liquidity_usd: '75' },
+relationships: { base_token: relationship('solana_' + target), quote_token: relationship('solana_' + USDC_MINT),
+  dex: relationship('synthetic-dex') } };
+
+beforeEach(() => {
+  vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://synthetic.upstash.io');
+  vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-redis');
+  vi.stubEnv('COINGECKO_API_KEY', 'synthetic-cg');
+  vi.stubEnv('JUPITER_API_KEY', 'synthetic-jup');
+  vi.stubEnv('SOLANA_RPC_URL', 'https://api.mainnet-beta.solana.com');
+  vi.stubEnv('VERCEL', '');
+  redis.get.mockResolvedValue(null);
+  redis.set.mockResolvedValue('OK');
+  redis.pttl.mockResolvedValue(-2);
+  redis.eval.mockImplementation(async (script: string) =>
+    script.includes('slot-now}') ? [Date.now(), 0] : script.includes("KEYS[2],ARGV[2]") ? 1 : 0);
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetAllMocks(); });
+
+describe('M2 request contracts and provider normalization', () => {
+  it('rejects oversized streamed bodies, foreign origins, extras and incorrect media types before coordination', async () => {
+    const cases = [
+      [request(input, { 'Content-Type': 'text/plain' }), 415],
+      [request(input, { 'Content-Type': 'application/json', Origin: 'https://other.invalid' }), 400],
+      [request({ ...input, outputMint: USDC_MINT }), 400],
+      [request({ ...input, amountAtomic: '18446744073709551616' }), 400],
+      [request({ ...input, extra: 'a'.repeat(8192) }), 413],
+    ] as const;
+    for (const [req, status] of cases) expect((await quote(req)).status).toBe(status);
+    expect(redis.eval).not.toHaveBeenCalled();
+  });
+
+  it('fails closed and uses only a valid platform-provided address for a salted bucket', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    expect((await search(new Request(origin + '/api/search?query=SOL'))).status).toBe(503);
+    expect(clientBucket(new Headers({ 'x-forwarded-for': '192.0.2.1', 'x-vercel-forwarded-for': '192.0.2.3' }))).toBe('anonymous');
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('RATE_LIMIT_SALT', 'synthetic-salt');
+    const first = clientBucket(new Headers({ 'x-forwarded-for': '192.0.2.1', 'x-vercel-forwarded-for': '192.0.2.3' }));
+    const second = clientBucket(new Headers({ 'x-forwarded-for': '192.0.2.2', 'x-vercel-forwarded-for': '192.0.2.3' }));
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(first).toBe(second);
+    expect(clientBucket(new Headers({ 'x-vercel-forwarded-for': '192.0.2.3, 192.0.2.4' }))).toBe('anonymous');
+  });
+
+  it('distinguishes identical symbols by exact mint and requires pool address agreement', () => {
+    const included = [target, USDC_MINT].map(mint => ({ id: 'solana_' + mint, type: 'token',
+      attributes: { address: mint, name: 'Synthetic', symbol: 'SAME' } }));
+    expect(parseSearch({ data: [rawPool], included }).map(row => [row.symbol, row.mint]))
+      .toEqual([['SAME', target], ['SAME', USDC_MINT]]);
+    const earlier = { ...rawPool, id: 'solana_' + vaultA, attributes: { ...rawPool.attributes, address: vaultA } };
+    expect(parseSearch({ data: [earlier, rawPool], included: included.slice(0, 1) }, pool)
+      .map(row => [row.poolAddress, row.mint])).toEqual([[pool, target], [pool, USDC_MINT]]);
+    expect(() => parsePoolResponse({ data: rawPool }, vaultA)).toThrow();
+    expect(parseSearch({ data: [{ ...rawPool, id: 'ethereum_' + pool }], included })).toHaveLength(0);
+  });
+
+  it('retains unsafe integer source text and refuses unparsed or unsupported mint accounts', () => {
+    expect(parseRpcJson('{"slot":9007199254740993,"cap":18446744073709551615,"bps":25}'))
+      .toEqual({ slot: '9007199254740993', cap: '18446744073709551615', bps: 25 });
+    expect(decodeMint({ ...mintAccount(), data: ['AA==', 'base64'] })).toBeNull();
+    expect(decodeMint({ ...mintAccount(), owner: pool })).toBeNull();
+    expect(decodeMint(mintAccount(19))).toMatchObject({ decimals: 19 });
+  });
+
+  it('rejects above-supply and RPC errors before Jupiter, and handles the USDC identity', async () => {
+    let rpcError = false;
+    const fetch = vi.fn(async (_url: URL, init: RequestInit) => {
+      const request = JSON.parse(String(init.body));
+      expect(request.method).toBe('getAccountInfo');
+      return Response.json({ jsonrpc: '2.0', id: request.id, ...(rpcError ? { error: { code: -32000 } }
+        : { result: { context: { slot: 10 }, value: mintAccount() } }) });
+    });
+    vi.stubGlobal('fetch', fetch);
+    redis.get.mockImplementation(async (key: string) => key.endsWith(':lock') ? 'owned' : null);
+    redis.set.mockImplementation(async (key: string, token: string) => {
+      redis.get.mockImplementation(async (asked: string) => asked === key ? token : null);
+      return 'OK';
+    });
+    await expect(getVerifiedMintState(coordinator(), target)).resolves.toMatchObject({ identity: { supplyAtomic: '1000' } });
+    const over = await quote(request({ ...input, amountAtomic: '1001' }));
+    expect((await over.json()).result).toMatchObject({ status: 'invalid', reasonCode: 'OVER_SUPPLY' });
+    const self = await quote(request({ ...input, mint: USDC_MINT }));
+    expect((await self.json()).result).toMatchObject({ status: 'identity', data: { amountAtomic: '10' } });
+    rpcError = true;
+    const unavailable = await quote(request(input));
+    expect(unavailable.status).toBe(503);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not read Solana state for an indexed pool with the wrong target mint', async () => {
+    const fetch = vi.fn(async (url: URL) => url.pathname.includes('/pools/')
+      ? Response.json({ data: rawPool }) : new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    const locks = new Map<string, string>();
+    redis.get.mockImplementation(async (key: string) => locks.get(key) ?? null);
+    redis.set.mockImplementation(async (key: string, value: string) => { locks.set(key, value); return 'OK'; });
+    const result = await market(new Request(origin + '/api/analyze/market', { method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify({ mint: vaultA, poolAddress: pool }) }));
+    expect(result.status).toBe(400);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the longer documented provider backoff hint', () => {
+    const now = 1_800_000_000_000;
+    expect(providerRetrySeconds(new Headers({ 'Retry-After': '8', 'x-ratelimit-reset': '1800000010' }), now)).toBe(10);
+    expect(providerRetrySeconds(new Headers({ 'Retry-After': 'junk' }), now)).toBe(60);
+  });
+});
+
+describe('M2 shared coordinator control paths', () => {
+  it('denies a saturated queue without running the dispatch guard', async () => {
+    redis.eval.mockResolvedValueOnce([-1, 6200]);
+    await expect(coordinator().permit('jupiter')).rejects.toMatchObject({ code: 'THROTTLED', retryAfter: 7 });
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a waiting reservation without reclaiming or dispatching it', async () => {
+    vi.useFakeTimers();
+    const abort = controller();
+    redis.eval.mockResolvedValueOnce([Date.now() + 1250, 1250]);
+    const instance = coordinator(abort.signal);
+    const handled = expect(instance.permit('jupiter')).rejects.toBeDefined();
+    await vi.advanceTimersByTimeAsync(50);
+    abort.abort();
+    await handled;
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the final guard for late wake, backoff and lost ownership', async () => {
+    for (const delay of [1250, 30_000, 1250]) {
+      redis.eval.mockResolvedValueOnce([Date.now(), 0]).mockResolvedValueOnce(delay);
+      await expect(coordinator().permit('jupiter', { lease: { key: 'cohort-lock', token: 'owner' } }))
+        .rejects.toMatchObject({ code: 'THROTTLED', retryAfter: Math.ceil(delay / 1000) });
+      expect(redis.eval.mock.lastCall?.[0]).toContain("now-slot > 200");
+      expect(redis.eval.mock.lastCall?.[1]).toContain('cohort-lock');
+    }
+  });
+
+  it('uses a cached value after one bounded duplicate wait', async () => {
+    vi.useFakeTimers();
+    redis.get.mockResolvedValueOnce(null).mockResolvedValueOnce(JSON.stringify({ mark: 'coalesced' }));
+    redis.set.mockResolvedValueOnce(null);
+    const load = vi.fn();
+    const pending = coordinator().cached('dup', () => true, load);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(await pending).toEqual({ mark: 'coalesced' });
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('checks domain expiry and refuses to publish after losing a lease', async () => {
+    redis.get.mockResolvedValue(JSON.stringify({ expired: true }));
+    redis.eval.mockResolvedValueOnce(0);
+    const load = vi.fn(async () => ({ value: { expired: false }, ttl: 20 }));
+    await expect(coordinator().cached('expired', (row: { expired: boolean }) => !row.expired, load))
+      .rejects.toMatchObject({ code: 'THROTTLED' });
+    expect(load).toHaveBeenCalledOnce();
+    expect(redis.eval.mock.lastCall?.[0]).toContain("redis.call('DEL',KEYS[1])");
+  });
+});

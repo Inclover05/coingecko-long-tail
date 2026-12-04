@@ -1,0 +1,157 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { TOKEN_PROGRAM, USDC_MINT, WRAPPED_SOL_MINT } from '../../src/lib/solana/validation';
+
+const pool = '11111111111111111111111111111111';
+const retrieval = () => {
+  const now = Date.now();
+  return { observedAt: null, retrievedAt: new Date(now - 500).toISOString(), expiresAt: new Date(now + 29_500).toISOString() };
+};
+const vacant = { status: 'unavailable', source: 'solana', observedAt: null, retrievedAt: null, expiresAt: null, data: null };
+const positionPrice = '2';
+const noAuth = { status: 'unknown', address: null };
+const poolSummary = { poolAddress: pool, dexId: 'synthetic', dexName: 'Synthetic venue', indexedTvlUsd: '62400' };
+const fixtures = (mint: string, hasPrice: boolean) => ({
+  mint,
+  identity: { status: 'ok', source: 'solana', ...retrieval(), data: {
+    mint, program: TOKEN_PROGRAM, decimals: 6, supplyAtomic: '9007199254740993', slot: '123',
+    commitment: 'confirmed', mintAuthority: noAuth, freezeAuthority: noAuth, extensions: [], transferFee: { status: 'absent' },
+  } },
+  referencePrice: hasPrice ? { status: 'ok', source: 'coingecko', ...retrieval(), data: { mint, priceUsd: positionPrice } } : vacant,
+  pools: { status: 'ok', source: 'coingecko', ...retrieval(), data: [poolSummary] },
+  selectedPool: { status: 'ok', source: 'coingecko', ...retrieval(), data: { ...poolSummary,
+    input: { mint, indexedUsd: '32448', nativeAmount: '16224' },
+    output: { mint: WRAPPED_SOL_MINT, indexedUsd: '29952', nativeAmount: '174.5' },
+    outputSharePercent: '48', indexedTvlDifferenceUsd: '0',
+  } },
+  knownVaults: vacant, stress: vacant, outputReferencePrice: vacant,
+});
+
+async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixed' | 'all'; expiry?: number } = {}) {
+  const requests: string[] = [];
+  await page.route('**/api/analyze/market', async route => {
+    const { mint } = route.request().postDataJSON();
+    await route.fulfill({ json: fixtures(mint, options.price ?? true) });
+  });
+  await page.route('**/api/analyze/quote', async route => {
+    const input = route.request().postDataJSON() as { mint: string; amountAtomic: string; analysisId: string };
+    requests.push(input.amountAtomic);
+    const [custom] = requests;
+    const x = BigInt(input.amountAtomic);
+    const failure = options.fail === 'all' ? 'no_route' : options.fail === 'mixed'
+      ? input.amountAtomic === custom ? 'no_route' : 'throttled' : null;
+    const timestamps = retrieval();
+    if (options.expiry !== undefined) timestamps.expiresAt = new Date(Date.now() + options.expiry).toISOString();
+    const delta = x <= 125_000_000n ? 103n : x <= 500_000_000n ? 96n : x <= 2_500_000_000n ? 89n : 76n;
+    const valid = { ...timestamps, status: 'ok', source: 'jupiter', data: {
+      inputMint: input.mint, outputMint: USDC_MINT, inputAtomic: input.amountAtomic, outputAtomic: String(x * 2n * delta / 100n),
+      swapMode: 'ExactIn', router: 'metis', route: [], feeBps: 20,
+    } };
+    await route.fulfill({ status: failure === 'throttled' ? 429 : 200, json: { analysisId: input.analysisId,
+      result: failure ? { ...vacant, source: 'jupiter', status: failure,
+        ...(failure === 'throttled' ? { retryAfterSeconds: 12 } : {}) } : valid } });
+  });
+  return requests;
+}
+
+async function start(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Deep control', exact: true }).click();
+  await expect(page.getByText('Mint fields verified')).toBeVisible();
+}
+
+for (const { width, height, label } of [{ width: 1440, height: 1080, label: 'desktop' },
+  { width: 390, height: 844, label: 'mobile' }]) {
+  test(`reviewed ${label} chart, per-position shares, and accessible table`, async ({ page }, info) => {
+    const requests = await installMocks(page);
+    await page.setViewportSize({ width, height });
+    await start(page);
+    await page.getByRole('button', { name: 'Analyse exit value' }).click();
+    await expect(page.getByText('4/4 current quotes', { exact: false })).toBeVisible();
+    await expect(page.getByText('-3%', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('table').getByRole('img', { name: '103% quoted', exact: true })).toBeVisible();
+    await expect(page.getByText('Marker = 100%', { exact: false })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Quote · USDC' })).toBeVisible();
+    await expect(page.locator('.recharts-line').last()).toBeVisible();
+    expect(requests).toEqual(['125000000', '500000000', '2500000000', '12500000000']);
+    await page.getByRole('button', { name: 'Token quantity', exact: true }).click();
+    await expect(page.getByLabel('Position size')).toHaveValue('125');
+    await page.getByRole('button', { name: 'Dollar value', exact: true }).click();
+    await expect(page.getByLabel('Position size')).toHaveValue('250');
+    await page.getByRole('button', { name: label === 'desktop' ? 'Methodology' : 'How it works', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.evaluate(() => {
+      const banner = document.createElement('p');
+      banner.textContent = 'Synthetic QA fixture · sample data';
+      banner.style.cssText = 'font-size:12px;color:var(--muted);margin:12px 0 0';
+      document.querySelector('.network-label')?.after(banner);
+    });
+    await page.screenshot({ path: info.outputPath(`exitdepth-${label}.png`), fullPage: true, animations: 'disabled' });
+  });
+}
+
+test('first visit matches the empty analysis state without requesting providers', async ({ page }, info) => {
+  const requests: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/')) requests.push(request.url()); });
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Understand your exit before selling.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start an analysis' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Analyse exit value' })).toBeDisabled();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await page.screenshot({ path: info.outputPath('exitdepth-first-visit.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('token quotes without reference price and blocks over-supply before dispatch', async ({ page }) => {
+  const requests = await installMocks(page, { price: false });
+  await start(page);
+  await expect(page.getByRole('status').getByText('Position value is unavailable.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Token quantity', exact: true }).click();
+  await page.getByLabel('Position size').fill('18446744073709551615');
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  expect(requests).toHaveLength(0);
+  await page.getByLabel('Position size').fill('100');
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText('4/4 current quotes', { exact: false })).toBeVisible();
+  await expect(page.getByText('Reference unavailable for the gap threshold.')).toBeVisible();
+});
+
+test('keeps no route and throttled outcomes distinct and never draws a zero curve', async ({ page }) => {
+  await installMocks(page, { fail: 'mixed' });
+  await start(page);
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText('0/4 current quotes')).toBeVisible();
+  await expect(page.getByText('No full exit route was quoted for this position.')).toBeVisible();
+  await expect(page.getByText('Rate limited', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('.recharts-line')).toHaveCount(0);
+});
+
+test('marks expired results without auto-fetch and can explicitly refresh', async ({ page }) => {
+  const requests = await installMocks(page, { expiry: 1300 });
+  await start(page);
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText('4/4 current quotes', { exact: false })).toBeVisible();
+  await expect(page.getByText('This quote expired.', { exact: false })).toBeVisible({ timeout: 8000 });
+  expect(requests).toHaveLength(4);
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText('4/4 current quotes', { exact: false })).toBeVisible();
+  expect(requests).toHaveLength(8);
+});
+
+test('changing the token invalidates an obsolete result', async ({ page }) => {
+  await installMocks(page);
+  await page.route('**/api/analyze/quote', async route => {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await route.fulfill({ status: 503, json: { status: 'unavailable' } }).catch(() => undefined);
+  });
+  await start(page);
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await page.getByRole('button', { name: 'Thin pool' }).click();
+  await expect(page.getByText('Mint fields verified')).toBeVisible();
+  await expect(page.getByText('Waiting for a position')).toBeVisible();
+  await expect(page.getByRole('table')).toHaveCount(0);
+});

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET } from '../src/app/api/search/route';
+import { GET } from '../src/lib/server/m0-search-handler';
 
 const dependencies = vi.hoisted(() => ({
   eval: vi.fn(),

@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Solana Exit Liquidity Intelligence',
+  title: 'ExitDepth · Solana exit liquidity',
+  description: 'Compare an estimated USDC exit with the reference value of a Solana token position.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
