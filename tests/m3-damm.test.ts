@@ -129,6 +129,8 @@ describe('M3 verified DAMM v2 state and integer semantics', () => {
     expect(historicalScenario(pool, '0.25', model)).toBeNull();
     const curve = modelCurve(model, 100_000n)!;
     expect(scenarioDisplay(curve, 0, 6)).toMatchObject({ decrease: '0' });
+    expect(scenarioDisplay([1_500_000n, 1_000_000n], 1, 6, '0.025')?.indicativeUsd).toEqual(['0.0375', '0.025']);
+    expect(scenarioDisplay(curve, 0, 6, '0')?.indicativeUsd).toBeNull();
     expect(curve[5000]).toBeLessThan(curve[0]);
   });
 });

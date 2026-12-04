@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import type { z } from 'zod';
 import type { evidenceResult } from '../lib/contracts/evidence';
+import type { marketResult } from '../lib/contracts/analysis';
 import { modelCurve, scenarioDisplay, historicalScenario } from '../lib/math/damm-v2';
 import { USDC_MINT, WRAPPED_SOL_MINT } from '../lib/solana/validation';
 
@@ -97,14 +98,16 @@ const modelReasons: Record<string, string> = {
   POOL_IDENTITY_UNAVAILABLE: 'The selected pool identity could not be verified.',
 };
 
-export function StressLab({ result, now, loading, input, label, refresh, preset }: {
+export function StressLab({ result, now, loading, input, label, refresh, preset, outputPrice }: {
   result: Evidence | null; now: number; loading: boolean; input: bigint | null; label: string; refresh: () => void; preset: () => void;
+  outputPrice?: z.infer<typeof marketResult>['outputReferencePrice'];
 }) {
   const [shock, setShock] = useState(0);
   const [anchor, setAnchor] = useState<{ event: Event; mint: string } | null>(null);
   const model = evidenceFresh(result?.model, now) ? result?.model?.data ?? null : null;
   const curve = useMemo(() => model && input !== null ? modelCurve(model, input) : null, [model, input]);
-  const values = curve && model ? scenarioDisplay(curve, shock, model.outputDecimals) : null;
+  const price = model && outputPrice?.data?.mint === model.outputMint && evidenceFresh(outputPrice, now) ? outputPrice : null;
+  const values = curve && model ? scenarioDisplay(curve, shock, model.outputDecimals, price?.data?.priceUsd) : null;
   const sourceEvent = anchor && model && evidenceFresh(result?.liquidity, now)
     && result?.liquidity.data?.events?.some(event => event.id === anchor.event.id) ? anchor : null;
   const scenario = sourceEvent && model ? historicalScenario(sourceEvent.mint,
@@ -137,6 +140,8 @@ export function StressLab({ result, now, loading, input, label, refresh, preset 
           <div><dt>Reduction</dt><dd className="gap">{pct(values.decrease)}</dd></div>
         </dl>
       </div>
+      {values.indicativeUsd && price?.retrievedAt && <p className="muted">Indicative USD · baseline ${display(values.indicativeUsd[0], 6)}
+        {' · after reduction $'}{display(values.indicativeUsd[1], 6)} · CoinGecko price retrieved {date(price.retrievedAt)}</p>}
       <p className="muted">Verified DAMM v2 compounding model · <a href={'https://explorer.solana.com/address/' + model.poolAddress}>Pool account</a>
         {' · Slot '}{model.slot}{' · '}{date(model.retrievedAt)}</p>
       <p className="muted">Fixed input of {input?.toString()} atomic units. Both reserves scale proportionally before the hypothetical trade. Routing and market price changes are outside this model.</p>

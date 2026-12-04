@@ -1,5 +1,5 @@
 import type { ModelState } from '../contracts/model';
-import { positiveDecimal, ratio, formatDecimal, percent } from './exact';
+import { positiveDecimal, ratio, formatDecimal, percent, multiply } from './exact';
 import { scaledReserves, validShock } from './stress';
 import { isU64 } from '../solana/validation';
 
@@ -28,10 +28,14 @@ export function modelCurve(model: ModelState, input: bigint) {
   return results;
 }
 
-export function scenarioDisplay(curve: readonly bigint[], shock: number, decimals: number) {
+export function scenarioDisplay(curve: readonly bigint[], shock: number, decimals: number, priceUsd?: string) {
   if (!validShock(shock) || curve[shock] === undefined || curve[0] <= 0n) return null;
   const scale = 10n ** BigInt(decimals);
-  return { baseline: formatDecimal(ratio(curve[0], scale)), stressed: formatDecimal(ratio(curve[shock], scale)),
+  const baseline = ratio(curve[0], scale);
+  const stressed = ratio(curve[shock], scale);
+  const price = positiveDecimal(priceUsd);
+  return { baseline: formatDecimal(baseline), stressed: formatDecimal(stressed),
+    indicativeUsd: price ? [formatDecimal(multiply(baseline, price)), formatDecimal(multiply(stressed, price))] : null,
     decrease: formatDecimal(percent(ratio(curve[0] - curve[shock]), ratio(curve[0]))!) };
 }
 

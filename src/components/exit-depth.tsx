@@ -524,7 +524,7 @@ function Workspace() {
             target={selected.mint} label={selectedSymbol} refresh={() => { void evidenceQuery.refetch(); }} />}
           </div>
           {evidencePool && <StressLab key={selected.mint + ':' + evidencePool + ':' + (evidence?.model?.retrievedAt ?? '')}
-            result={evidence} now={now} loading={evidenceQuery.isFetching}
+            result={evidence} now={now} loading={evidenceQuery.isFetching} outputPrice={market?.outputReferencePrice}
             input={normalized?.status === 'ok' ? normalized.amountAtomic : null} label={selectedSymbol}
             refresh={() => { void evidenceQuery.refetch(); }} preset={() => select(simulationPreset, simulationPreset)} />}
         </div>}

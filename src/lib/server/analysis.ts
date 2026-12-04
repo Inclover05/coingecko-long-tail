@@ -178,8 +178,12 @@ export async function market(coordinator: Coordinator, mint: string, requestedPo
   }
   const oriented = pool && orientedPool(mint, pool.data);
   if (requestedPool && pool && !oriented) throw new ServiceError('INVALID');
-  const chain = await getVerifiedMarketSnapshot(coordinator, mint, oriented ? oriented.poolAddress : null,
-    oriented ? oriented.output.mint : null).catch(error => ({ error } as const));
+  const [chain, outputToken] = await Promise.all([
+    getVerifiedMarketSnapshot(coordinator, mint, oriented ? oriented.poolAddress : null,
+      oriented ? oriented.output.mint : null).catch(error => ({ error } as const)),
+    oriented && pool?.data.dexId === 'meteora-damm-v2'
+      ? indexedToken(coordinator, oriented.output.mint).catch(() => null) : Promise.resolve(null),
+  ]);
   const listed = [...(oriented && pool ? [poolSummary(pool.data)] : []), ...(token?.data.pools ?? [])];
   const deduped = [...new Map(listed.map(row => [row.poolAddress, row])).values()].slice(0, 12);
   return marketResult.parse({ mint,
@@ -192,7 +196,10 @@ export async function market(coordinator: Coordinator, mint: string, requestedPo
       : fail('coingecko', poolError),
     selectedPool: pool && oriented ? { status: 'ok', source: 'coingecko', data: oriented, ...clocked(pool.retrievedAt, 25_000) }
       : fail('coingecko', poolError),
-    knownVaults: fail('solana'), stress: fail('derived'), outputReferencePrice: fail('coingecko'),
+    knownVaults: fail('solana'), stress: fail('derived'),
+    outputReferencePrice: oriented && outputToken?.data.price_usd
+      ? { status: 'ok', source: 'coingecko', data: { mint: oriented.output.mint, priceUsd: outputToken.data.price_usd },
+        ...clocked(outputToken.retrievedAt, 25_000) } : fail('coingecko'),
   });
 }
 

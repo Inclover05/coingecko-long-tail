@@ -9,7 +9,7 @@ playwright-report/
 test-results/
 coverage/
 reports/
-evidence/
+/evidence/
 local-reports/
 test-dumps/
 /.agents/skills/
