@@ -155,7 +155,11 @@ export class Coordinator {
           ...(options.lease?.cacheKey ? [options.lease.cacheKey] : [])],
         [slot, options.lease?.token ?? '', options.lease?.cachedRaw ?? ''], 7);
       if (!Number.isFinite(guard) || (guard < 0 && guard !== -1250)) throw new ServiceError('UNAVAILABLE');
-      if (guard === 0) return;
+      if (guard === 0) {
+        this.signal.throwIfAborted();
+        if (options.fresh && !options.fresh()) throw new ServiceError('UNAVAILABLE');
+        return;
+      }
       if (guard > 0) throw new ServiceError('THROTTLED', Math.max(1, Math.ceil(guard / 1000)));
       lead = Math.max(lead, Math.min(1400, roundTrip + 200));
     }
@@ -175,7 +179,8 @@ export class Coordinator {
     const hit = await read();
     if (hit !== null) return hit;
     this.count(1);
-    if (await this.redis.set(lease.key, lease.token, { nx: true, px: 14_000 }) !== 'OK') {
+    const leaseMs = Math.max(1000, Math.min(21_000, this.deadline - Date.now() + 2000));
+    if (await this.redis.set(lease.key, lease.token, { nx: true, px: leaseMs }) !== 'OK') {
       if (this.deadline - Date.now() > 900) await wait(700, this.signal);
       const completed = await read();
       if (completed !== null) return completed;

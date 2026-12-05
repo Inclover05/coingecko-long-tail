@@ -109,6 +109,7 @@ const modelReasons: Record<string, string> = {
   UNSUPPORTED_POOL_LAYOUT: 'The pool owner or account layout could not be verified.',
   UNSUPPORTED_POOL_CONFIGURATION: 'The pool’s layout, status or fee configuration is outside the verified model.',
   FEE_SCHEDULER_ACTIVE: 'The fee schedule has not reached a verified fixed rate.',
+  UNSUPPORTED_FEE_SCHEDULER: 'This pool uses a fee schedule outside the verified linear time model.',
   UNSUPPORTED_MINT: 'The model cannot verify this mint’s transfer behaviour.',
   POOL_IDENTITY_UNAVAILABLE: 'The selected pool identity could not be verified.',
 };
@@ -161,6 +162,8 @@ export function StressLab({ result, now, loading, input, label, refresh, preset,
         {' · Slot '}{model.slot}{' · '}{date(model.retrievedAt)}</p>
       <p className="muted">Fixed input of {input?.toString()} atomic units. Proportional scaling preserves the starting reserve ratio before integer rounding.
         A real withdrawal or sell-off can also change prices and routes.</p>
+      {input !== null && input > BigInt(model.supply) - BigInt(model.physicalInput)
+        && <p className="notice">This hypothetical input exceeds the supply outside the selected pool’s known vault at this slot.</p>}
       <div className="event-anchors">
         <h3>Anchor to an observed removal</h3>
         {withdrawals.length === 0 ? <p className="muted">No usable recent removal is available for this verified pool.</p>

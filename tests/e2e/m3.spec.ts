@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-const target = 'AUxujsPM4sajN39271c2Noz67WnKC8LTDoutn4FQBAGS';
-const pool = 'BYTDqF6kjSMsCCpq2WyQwKQW1fvGyWaddDZqap3LWUy7';
+const target = '8sWe4GzK1YqG3vyzKHf8ZyB1WB5asofw2o6TqgFePtPo';
+const pool = 'DCyrA6dumbKmSZk77cWv1wfZfjtBDYQjLjoHwvBxK3U1';
 const native = 'So11111111111111111111111111111111111111112';
 const usdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const source = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -98,7 +98,7 @@ test('keeps unsupported evidence useful and exposes precise quote reasons', asyn
   await page.getByRole('button', { name: 'Liquidity simulation', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Select a verified DAMM v2 preset' })).toBeVisible();
   const position = page.getByLabel('Position size');
-  await expect(position).toHaveValue('150000');
+  await expect(position).toHaveValue('2500000');
   expect(await position.evaluate((input: HTMLInputElement) => {
     const canvas = document.createElement('canvas').getContext('2d');
     if (!canvas) return false;

@@ -40,8 +40,8 @@ const presets = [
     name: 'GlidePup', symbol: 'GLIDEPUP', label: 'Thin pool', unit: 'usd', amount: '25' },
   { mint: 'CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo', name: 'BERN', symbol: 'BERN',
     label: 'Transfer fee', unit: 'token', amount: '100' },
-  { mint: 'AUxujsPM4sajN39271c2Noz67WnKC8LTDoutn4FQBAGS', poolAddress: 'BYTDqF6kjSMsCCpq2WyQwKQW1fvGyWaddDZqap3LWUy7',
-    name: 'BTV', symbol: 'BTV', label: 'Liquidity simulation', unit: 'token', amount: '150000' },
+  { mint: '8sWe4GzK1YqG3vyzKHf8ZyB1WB5asofw2o6TqgFePtPo', poolAddress: 'DCyrA6dumbKmSZk77cWv1wfZfjtBDYQjLjoHwvBxK3U1',
+    name: 'LOAD', symbol: 'LOAD', label: 'Liquidity simulation', unit: 'token', amount: '2500000' },
 ] as const;
 const simulationPreset = presets[3];
 const statusText: Record<string, string> = {
@@ -149,8 +149,8 @@ function Workspace() {
     queryFn: async ({ signal }) => {
       const reply = await readJson('/api/search?' + new URLSearchParams({ query: searchTerm }), signal);
       const parsed = searchResult.safeParse(omitRequestId(reply.payload));
-      return parsed.success ? { status: parsed.data.status, data: parsed.data.data, retry: reply.retryAfter }
-        : { status: String(reply.payload.status ?? 'unavailable'), data: null, retry: reply.retryAfter };
+      return parsed.success ? { status: parsed.data.status, data: parsed.data.data, retry: reply.retryAfter, reason: parsed.data.reasonCode }
+        : { status: String(reply.payload.status ?? 'unavailable'), data: null, retry: reply.retryAfter, reason: reply.payload.reasonCode };
     },
   });
   const searchVisible = !selected && field.trim().length >= 2;
@@ -178,7 +178,8 @@ function Workspace() {
   const reference = market?.referencePrice;
   const price = reference?.status === 'ok' && reference.expiresAt && Date.parse(reference.expiresAt) > now
     ? reference.data.priceUsd : null;
-  const normalized = mint ? (fixed ?? normalizePosition({ unit, value: entry, roundDown }, mint, price, marketVaults(market, now))) : null;
+  const normalized = mint ? normalizePosition(fixed ? { unit: 'token', value: fixed.tokenQuantity } : { unit, value: entry, roundDown },
+    mint, price, marketVaults(market, now)) : null;
   const selectedSymbol = selected?.symbol ?? (selected ? short(selected.mint) : '');
   const cohort = execution ? evaluateQuoteCohort(execution.context, execution.attempts, now) : null;
   const custom = cohort?.points.find(point => point.amountAtomic === execution?.position.amountAtomic.toString());
@@ -362,6 +363,7 @@ function Workspace() {
                 <span>{usd(row.indexedTvlUsd)}<small>Indexed TVL</small></span></button>)
                 : <p>{query.isFetching || field.trim() !== searchTerm ? 'Looking up Solana tokens…'
                   : query.isError ? 'Search unavailable. Edit the query to try again.'
+                  : query.data?.reason === 'ENTITLEMENT_REQUIRED' ? 'CoinGecko search is unavailable with the configured access. You can still select an example token.'
                   : query.data?.status === 'unsupported' ? 'This mint is verified, but indexed data is unavailable.'
                   : query.data?.status === 'throttled' ? 'Search rate limited. Try again shortly.'
                   : query.data?.status === 'unavailable' ? 'Search unavailable. Try again.'
@@ -396,8 +398,11 @@ function Workspace() {
           {normalized?.status === 'ok' && <span>{amount(normalized.tokenQuantity, 18)} {selectedSymbol}</span>}
           {price && <span>{usd(price, 8)} per token</span>}
           {normalized?.status === 'ok' && normalized.roundingLoss !== '0' && <span>Rounded down by {amount(normalized.roundingLoss, 18)} {normalized.input.unit === 'usd' ? 'USD' : selectedSymbol}</span>}
-          <button className="inline-link" onClick={() => { setFixed(null); void loadMarket(selected); }} disabled={marketBusy}>Refresh market data</button>
+          <button className="inline-link" onClick={() => { stopQuote(); void loadMarket(selected); }} disabled={marketBusy}>Refresh market data</button>
         </div>}
+        {reference?.reasonCode === 'ENTITLEMENT_REQUIRED' && <p className="notice" role="status">
+          CoinGecko reference pricing is unavailable with the configured access. Select Token quantity to request a quote without a reference valuation.
+        </p>}
         {normalized?.status === 'invalid' && unit === 'token' && normalized.reason === 'input_precision' && <label className="inline-option">
           <input type="checkbox" checked={roundDown} onChange={event => { stopQuote(); setRoundDown(event.target.checked); }} /> Preview rounded-down quantity
         </label>}
@@ -515,7 +520,8 @@ function Workspace() {
                 <div><dt>Output reserves</dt><dd>{usd(pool.output.indexedUsd)}</dd><small title={pool.output.mint}>{amount(pool.output.nativeAmount, 8)} {pool.output.mint === USDC_MINT ? 'USDC' : pool.output.mint === WRAPPED_SOL_MINT ? 'SOL' : short(pool.output.mint)}</small></div>
               </dl>
               <p className="muted">Pool reserves describe this venue. Executable depth depends on the quote.</p></>
-              : <p className="empty-panel">{marketBusy ? 'Loading indexed reserves…' : selected ? 'Pool composition is unavailable for this selection.' : 'Select a token to see its indexed pool composition.'}</p>}
+              : <p className="empty-panel">{marketBusy ? 'Loading indexed reserves…' : market?.selectedPool.reasonCode === 'ENTITLEMENT_REQUIRED'
+                ? 'CoinGecko pool composition is unavailable with the configured access.' : 'Pool composition is unavailable for this selection.'}</p>}
             <p className="source-links">{market?.selectedPool.retrievedAt && <span>{time(market.selectedPool.retrievedAt)} · </span>}
               <a href="https://www.coingecko.com/en/api/">CoinGecko API</a> <span>·</span> <a href="https://www.geckoterminal.com/">GeckoTerminal</a>
               {pool && <><span>·</span><a href={'https://www.geckoterminal.com/solana/pools/' + pool.poolAddress}>View pool</a></>}</p>

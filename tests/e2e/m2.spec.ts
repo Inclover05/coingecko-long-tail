@@ -197,3 +197,23 @@ test('changing the token invalidates an obsolete result', async ({ page }) => {
   await expect(page.getByText('Waiting for a position')).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
 });
+
+test('keeps token-quantity quotes available when CoinGecko access is unavailable', async ({ page }) => {
+  const requested = await installMocks(page);
+  await page.route('**/api/analyze/market', async route => {
+    const { mint } = route.request().postDataJSON();
+    const data = fixtures(mint, false);
+    await route.fulfill({ json: { ...data, referencePrice: {
+      ...vacant, source: 'coingecko', status: 'unsupported', reasonCode: 'ENTITLEMENT_REQUIRED',
+    } } });
+  });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await start(page);
+  await expect(page.getByText(/CoinGecko reference pricing is unavailable/)).toBeVisible();
+  await page.getByRole('button', { name: 'Token quantity', exact: true }).click();
+  await page.getByLabel('Position size').fill('125');
+  await page.getByRole('button', { name: 'Analyse exit value' }).click();
+  await expect(page.getByText(/4\/4 current quotes/)).toBeVisible();
+  expect(requested[0]).toBe('125000000');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});

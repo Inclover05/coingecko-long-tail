@@ -87,6 +87,22 @@ describe('M3 verified DAMM v2 state and integer semantics', () => {
     expect(dammOutput(1000n, 1000n, 1000n, 103n, 10_000_000n)).toEqual({ gross: 93n, fee: 1n, net: 92n });
   });
 
+  it('matches the SDK after a nonzero linear fee schedule reaches its terminal rate', () => {
+    const scheduled = Buffer.from(bytes);
+    scheduled.writeUInt16LE(2, 22);
+    scheduled.writeBigUInt64LE(5n, 24);
+    scheduled.writeBigUInt64LE(1_000_000n, 32);
+    const account = rawPool(scheduled);
+    const snapshot = fixture();
+    snapshot.values[0] = account;
+    const model = verifyDammSnapshot(pool, inputMint, identities, snapshot);
+    expect(model.fee).toBe('8000000');
+    expect(sdkComparison(model, account, 100n)).toHaveLength(16);
+    for (const feeMode of [1, 2, 3, 4]) {
+      expect(() => terminalFee({ ...decodeDammPool(account), feeMode }, 100n)).toThrow('UNSUPPORTED_FEE_SCHEDULER');
+    }
+  });
+
   it('rejects the wrong owner, discriminator, length, layout, fee mode and disabled status', () => {
     expect(() => decodeDammPool(rawPool(bytes, TOKEN_PROGRAM))).toThrow('UNSUPPORTED_POOL_LAYOUT');
     expect(() => decodeDammPool(rawPool(bytes.subarray(0, -1)))).toThrow('UNSUPPORTED_POOL_LAYOUT');
@@ -163,9 +179,17 @@ if (process.env.EXITDEPTH_LIVE_DAMM === '1') {
         ? Buffer.from(clockAccount.data[0], 'base64').readBigInt64LE(32) : BigInt(clockAccount.data.parsed.info.unixTimestamp);
       const vectors = sdkComparison(model, final.value[0] as { data: [string, string] }, point);
       expect(modelCurve(model, BigInt(model.suggestedInput))).toHaveLength(5001);
+      const outsideKnownVault = BigInt(model.supply) - BigInt(model.physicalInput);
+      const scenarios = [100n, 500n, 1000n].flatMap(share => {
+        const input = BigInt(model.inputReserve) * share / 10_000n;
+        const curve = input <= outsideKnownVault ? modelCurve(model, input) : null;
+        return curve ? [{ input: String(input), trackedShareBps: String(share),
+          outputs: [0, 1000, 2500, 5000].map(shock => String(curve[shock])) }] : [];
+      });
       console.info(JSON.stringify({ pool: key, slot: model.slot, mint: model.inputMint, output: model.outputMint,
         modelsCompared: vectors.length, fee: model.fee, vector: vectors.find(v => v.input === model.suggestedInput && v.bps === 2500),
-        reserves: [model.inputReserve, model.outputReserve], rpcCalls: calls }));
+        reserves: [model.inputReserve, model.outputReserve], supply: model.supply,
+        outsideKnownVault: String(outsideKnownVault), inputDecimals: model.inputDecimals, retrievedAt: model.retrievedAt, scenarios, rpcCalls: calls }));
     }
   }, 16_000);
 }

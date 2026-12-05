@@ -97,6 +97,7 @@ export async function handleRequest<T>(request: Request, route: Route, parse: (s
       if (error.code === 'THROTTLED') return json({ status: 'throttled', reasonCode: error.code }, 429, Math.max(1, error.retryAfter));
       if (error.code === 'INVALID') return json({ status: 'invalid', reasonCode: error.code }, 400);
       if (error.code === 'UNSUPPORTED') return json({ status: 'unsupported', reasonCode: error.code }, 200);
+      if (error.code === 'ENTITLEMENT_REQUIRED') return json({ status: 'unsupported', reasonCode: error.code }, 200);
     }
     return json({ status: 'unavailable', reasonCode: signal.aborted || (error instanceof ServiceError && error.code === 'TIMEOUT')
       ? 'TIMEOUT' : 'UNAVAILABLE' }, 503);

@@ -178,6 +178,32 @@ describe('M2 request contracts and provider normalization', () => {
 });
 
 describe('M2 shared coordinator control paths', () => {
+  it('fails closed for actual Redis operation errors without starting an uncached provider call', async () => {
+    redis.eval.mockRejectedValueOnce(new Error('Synthetic Redis failure'));
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const result = await quote(request(input));
+    expect(result.status).toBe(503);
+    expect(await result.json()).toMatchObject({ status: 'unavailable', reasonCode: 'UNAVAILABLE' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('checks the mint again after the final Redis round trip', async () => {
+    const fresh = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await expect(coordinator().permit('jupiter', { fresh })).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+    expect(fresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs a bounded new admission after a missed slot and shares the reservation and dispatch keys', async () => {
+    redis.eval.mockResolvedValueOnce([Date.now(), 0]).mockResolvedValueOnce(-1250)
+      .mockResolvedValueOnce([Date.now() + 1250, 0]).mockResolvedValueOnce(0);
+    const other = coordinator();
+    await other.permit('jupiter');
+    expect(redis.eval).toHaveBeenCalledTimes(4);
+    expect(redis.eval.mock.calls[0][1]).toEqual(redis.eval.mock.calls[2][1]);
+    expect(redis.eval.mock.calls[1][1]).toEqual(redis.eval.mock.calls[3][1]);
+  });
+
   it('denies a saturated queue without running the dispatch guard', async () => {
     redis.eval.mockResolvedValueOnce([-1, 6200]);
     await expect(coordinator().permit('jupiter')).rejects.toMatchObject({ code: 'THROTTLED', retryAfter: 7 });

@@ -44,8 +44,7 @@ export function decodeDammPool(raw: unknown) {
     sqrt: b.readBigUInt64LE(456) + (b.readBigUInt64LE(464) << 64n),
     activationPoint: b.readBigUInt64LE(472), activationType: b[480], feeVersion: b[486],
     tokenFlags: [b[482], b[483]], feeMode: b[16], cliff: b.readBigUInt64LE(8),
-    periods: b.readUInt16LE(22), interval: b.readBigUInt64LE(24), reduction: b.readBigUInt64LE(32),
-    expiration: BigInt(b.readUInt32LE(28)) };
+    periods: b.readUInt16LE(22), interval: b.readBigUInt64LE(24), reduction: b.readBigUInt64LE(32) };
 }
 
 type Pool = ReturnType<typeof decodeDammPool>;
@@ -65,30 +64,12 @@ function currentPoint(pool: Pool, clock: unknown, slot: bigint) {
 
 export function terminalFee(pool: Pool, point: bigint) {
   checked(pool.activationPoint <= point, 'POOL_NOT_ACTIVE');
-  const { feeMode, cliff, periods, reduction } = pool;
-  const timeMode = feeMode === 0 || feeMode === 1;
-  checked(timeMode || feeMode === 3 || feeMode === 4, 'UNSUPPORTED_FEE_SCHEDULER');
-  const span = timeMode ? BigInt(periods) * pool.interval : pool.expiration;
+  const { feeMode, cliff, periods, interval, reduction } = pool;
+  // Only the linear time scheduler has independent adapter parity coverage.
+  checked(feeMode === 0, 'UNSUPPORTED_FEE_SCHEDULER');
+  const span = BigInt(periods) * interval;
   checked(point > pool.activationPoint + span, 'FEE_SCHEDULER_ACTIVE');
-  let fee = cliff;
-  if (periods && !(timeMode && pool.interval === 0n)) {
-    if (feeMode === 0 || feeMode === 3) fee -= BigInt(periods) * reduction;
-    else {
-      checked(reduction < 10_000n, 'INVALID_FEE');
-      const unit = 1n << 64n;
-      const max = (1n << 128n) - 1n;
-      let base = unit - (reduction * unit / 10_000n);
-      const invert = base >= unit;
-      if (invert) base = max / base;
-      let factor = unit;
-      for (let bits = periods; bits > 0; bits >>= 1) {
-        if (bits & 1) factor = factor * base >> 64n;
-        base = base * base >> 64n;
-      }
-      if (invert && factor) factor = max / factor;
-      fee = cliff * factor / unit;
-    }
-  }
+  const fee = interval === 0n ? cliff : cliff - BigInt(periods) * reduction;
   const max = pool.feeVersion === 0 ? 500_000_000n : 990_000_000n;
   checked(pool.feeVersion <= 1 && fee >= 0n && fee <= max, 'INVALID_FEE');
   return fee;
@@ -142,7 +123,7 @@ export function verifyDammSnapshot(poolAddress: string, target: string, expected
 }
 
 export function verifiedModel(coordinator: Coordinator, pool: string, mint: string, opposite: string) {
-  return coordinator.cached('damm-v2-model:' + [pool, mint, opposite].join(':'),
+  return coordinator.cached('damm-v2-model:linear-time:' + [pool, mint, opposite].join(':'),
     (value: z.infer<typeof modelState>) => modelState.safeParse(value).success && Date.parse(value.expiresAt) > Date.now(),
     async lease => {
       for (let attempt = 0; attempt < 2; attempt++) {

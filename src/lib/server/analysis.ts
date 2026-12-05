@@ -26,7 +26,7 @@ type Source = 'solana' | 'coingecko' | 'derived' | 'jupiter';
 
 function fail(source: Source, error?: unknown) {
   const reasonCode = error instanceof ServiceError ? error.code : 'UNAVAILABLE';
-  const status = reasonCode === 'THROTTLED' ? 'throttled' : reasonCode === 'UNSUPPORTED' ? 'unsupported'
+  const status = reasonCode === 'THROTTLED' ? 'throttled' : reasonCode === 'UNSUPPORTED' || reasonCode === 'ENTITLEMENT_REQUIRED' ? 'unsupported'
     : reasonCode === 'INVALID' ? 'invalid' : 'unavailable';
   return { status, reasonCode, data: null, source, ...emptyClock,
     ...(status === 'throttled' && error instanceof ServiceError ? { retryAfterSeconds: Math.max(1, error.retryAfter) } : {}) } as const;
