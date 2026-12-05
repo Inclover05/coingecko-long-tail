@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { TOKEN_PROGRAM, USDC_MINT, WRAPPED_SOL_MINT } from '../../src/lib/solana/validation';
+import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WRAPPED_SOL_MINT } from '../../src/lib/solana/validation';
 
 const pool = '11111111111111111111111111111111';
 const retrieval = () => {
@@ -216,4 +216,20 @@ test('keeps token-quantity quotes available when CoinGecko access is unavailable
   await expect(page.getByText(/4\/4 current quotes/)).toBeVisible();
   expect(requested[0]).toBe('125000000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('shows the active Token-2022 fee separately from quoted proceeds', async ({ page }) => {
+  await installMocks(page);
+  await page.route('**/api/analyze/market', async route => {
+    const { mint } = route.request().postDataJSON();
+    const data = fixtures(mint, true);
+    await route.fulfill({ json: { ...data, identity: { ...data.identity, data: {
+      ...data.identity.data, program: TOKEN_2022_PROGRAM, extensions: ['transferFeeConfig'],
+      transferFee: { status: 'present', active: { epoch: '55', basisPoints: 85, maximumFeeAtomic: '10000' } },
+    } } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Transfer fee', exact: true }).click();
+  await expect(page.getByText(/85 bps/)).toBeVisible();
+  await expect(page.getByText(/The quote is shown as returned/)).toBeVisible();
 });
