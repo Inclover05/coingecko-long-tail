@@ -200,6 +200,7 @@ describe('M2 shared coordinator control paths', () => {
     const other = coordinator();
     await other.permit('jupiter');
     expect(redis.eval).toHaveBeenCalledTimes(4);
+    expect(redis.eval.mock.calls[1][0]).toContain('last+1250 > now then return -1250');
     expect(redis.eval.mock.calls[0][1]).toEqual(redis.eval.mock.calls[2][1]);
     expect(redis.eval.mock.calls[1][1]).toEqual(redis.eval.mock.calls[3][1]);
   });

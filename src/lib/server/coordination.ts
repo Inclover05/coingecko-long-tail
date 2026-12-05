@@ -25,7 +25,7 @@ const dispatch = time + `
   local blocked = tonumber(redis.call('GET',KEYS[1]) or '0')
   local last = tonumber(redis.call('GET',KEYS[2]) or '0')
   if blocked > now then return blocked-now end
-  if last+1250 > now then return last+1250-now end
+  if last+1250 > now then return -1250 end
   if KEYS[3] and redis.call('GET',KEYS[3]) ~= ARGV[2] then return 1250 end
   if KEYS[4] then
     local cached = redis.call('GET',KEYS[4])
