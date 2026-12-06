@@ -4,6 +4,8 @@ ExitDepth compares an indicative Solana token position value with a current Jupi
 
 It is designed for traders who want to size a potential exit in a long-tail Solana market, where liquidity can be thin and a reference price may be a poor guide to proceeds. The application is read-only and non-custodial. No wallet or transaction is needed.
 
+[ExitDepth release candidate](https://coingecko-long-tail.vercel.app) · Vercel sign-in required during release review.
+
 ## Analyse a position
 
 1. **Exit Analysis** uses a verified mint and an input in dollars or tokens. It compares a fixed reference valuation with up to four bounded token-to-USDC quotes. The chart and numerical table preserve missing points and signed value gaps.
