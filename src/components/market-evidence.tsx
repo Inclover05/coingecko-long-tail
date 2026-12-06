@@ -99,7 +99,7 @@ export function MarketEvidence({ result, loading, now, target, label, refresh }:
         {event.usd !== null && ' · $' + display(event.usd, 2) + ' indexed event USD'}
         {event.tx && <> · <a href={'https://explorer.solana.com/tx/' + event.tx}>Transaction</a></>}</p>)}</>}
     </details>}
-    <p className="source-links"><a href="https://www.coingecko.com/en/api/">CoinGecko API</a> · <a href="https://www.geckoterminal.com/">GeckoTerminal</a></p>
+    <p className="source-links"><a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> · <a href="https://www.geckoterminal.com/">On-chain data provided by GeckoTerminal</a></p>
   </section>;
 }
 

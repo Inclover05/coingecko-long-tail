@@ -13,7 +13,10 @@ function originAllowed(request: Request) {
   if (supplied === null) return true;
   const url = new URL(request.url);
   if (process.env.VERCEL === '1') {
-    return [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].some(host => host && supplied === 'https://' + host);
+    const allowedHosts = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL];
+    // Vercel supplies the production hostname to Preview deployments as well.
+    if (process.env.VERCEL_ENV === 'production') allowedHosts.push(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+    return allowedHosts.some(host => host && supplied === 'https://' + host);
   }
   const loopback = ['localhost', '127.0.0.1', '[::1]'];
   return supplied === url.origin || (loopback.includes(url.hostname)
@@ -66,6 +69,17 @@ export async function readInput<T extends z.ZodType>(request: Request, schema: T
 
 type Route = 'search' | 'market' | 'quote' | 'evidence';
 type HttpResult = { body: unknown; status?: number; retryAfter?: number };
+const routeDenials = new Map<string, number>();
+const denialLimit = 256;
+
+function rememberDenial(bucket: string, until: number) {
+  routeDenials.delete(bucket);
+  if (routeDenials.size >= denialLimit) {
+    const oldest = routeDenials.keys().next().value;
+    if (oldest !== undefined) routeDenials.delete(oldest);
+  }
+  routeDenials.set(bucket, until);
+}
 
 export async function handleRequest<T>(request: Request, route: Route, parse: (signal: AbortSignal) => T | Promise<T>,
   run: (coordinator: Coordinator, input: NonNullable<T>, client: string) => Promise<HttpResult>) {
@@ -80,21 +94,37 @@ export async function handleRequest<T>(request: Request, route: Route, parse: (s
       status, headers: { ...noStore, ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}) },
     },
   );
+  const throttled = (retryAfter: number) => json({ status: 'throttled', reasonCode: 'THROTTLED' }, 429, Math.max(1, retryAfter));
   try {
     if (!originAllowed(request)) throw new BodyError(400);
     const input = await parse(signal);
     if (input === null || input === undefined) throw new BodyError(400);
-    coordinator = new Coordinator(signal, deadline);
     const client = clientBucket(request.headers);
+    const bucket = route + ':' + client;
+    const until = routeDenials.get(bucket);
+    if (until !== undefined) {
+      const delay = Math.ceil((until - Date.now()) / 1000);
+      if (delay > 0) return throttled(delay);
+      routeDenials.delete(bucket);
+    }
+    coordinator = new Coordinator(signal, deadline);
     const caps = { search: [15, 90], market: [8, 60], quote: [24, 120], evidence: [5, 35] } as const;
-    await coordinator.limit([['request:' + route + ':' + client, 60_000, caps[route][0]],
-      ['request:' + route + ':all', 60_000, caps[route][1]]]);
+    try {
+      await coordinator.limit([['request:' + bucket, 60_000, caps[route][0]],
+        ['request:' + route + ':all', 60_000, caps[route][1]]]);
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === 'THROTTLED') {
+        const delay = Math.min(60, Math.max(1, error.retryAfter));
+        rememberDenial(bucket, Date.now() + delay * 1000);
+      }
+      throw error;
+    }
     const result = await run(coordinator, input, client);
     return json(result.body, result.status, result.retryAfter);
   } catch (error) {
     if (error instanceof BodyError) return json({ status: 'invalid' }, error.status);
     if (error instanceof ServiceError) {
-      if (error.code === 'THROTTLED') return json({ status: 'throttled', reasonCode: error.code }, 429, Math.max(1, error.retryAfter));
+      if (error.code === 'THROTTLED') return throttled(error.retryAfter);
       if (error.code === 'INVALID') return json({ status: 'invalid', reasonCode: error.code }, 400);
       if (error.code === 'UNSUPPORTED') return json({ status: 'unsupported', reasonCode: error.code }, 200);
       if (error.code === 'ENTITLEMENT_REQUIRED') return json({ status: 'unsupported', reasonCode: error.code }, 200);

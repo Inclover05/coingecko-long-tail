@@ -67,6 +67,50 @@ describe('M2 request contracts and provider normalization', () => {
     expect(clientBucket(new Headers({ 'x-vercel-forwarded-for': '192.0.2.3, 192.0.2.4' }))).toBe('anonymous');
   });
 
+  it('allows the system production hostname only in production and rejects opaque or foreign origins', async () => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('VERCEL_URL', 'generated.vercel.app');
+    vi.stubEnv('VERCEL_BRANCH_URL', 'branch.vercel.app');
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'coingecko-long-tail.vercel.app');
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    const check = (origin?: string) => quote(request(input, { 'Content-Type': 'application/json',
+      ...(origin === undefined ? {} : { Origin: origin }) }));
+
+    vi.stubEnv('VERCEL_ENV', 'production');
+    for (const origin of ['https://coingecko-long-tail.vercel.app', 'https://generated.vercel.app', undefined]) {
+      // Valid input reaches the configuration check and fails closed without Redis.
+      expect((await check(origin)).status).toBe(503);
+    }
+    for (const origin of ['null', 'http://coingecko-long-tail.vercel.app', 'https://foreign.example']) {
+      expect((await check(origin)).status).toBe(400);
+    }
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    expect((await check('https://branch.vercel.app')).status).toBe(503);
+    expect((await check('https://coingecko-long-tail.vercel.app')).status).toBe(400);
+  });
+
+  it('reuses a short shared route denial locally without extending it or bypassing later Redis admission', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('RATE_LIMIT_SALT', 'synthetic-m5-test-salt');
+    redis.eval.mockResolvedValueOnce(5000).mockResolvedValueOnce(5000).mockResolvedValueOnce(5000);
+    const attempt = (ip: string) => quote(request(input, {
+      'Content-Type': 'application/json', 'x-vercel-forwarded-for': ip,
+    }));
+    const first = await attempt('192.0.2.10');
+    expect(first.status).toBe(429);
+    expect(first.headers.get('retry-after')).toBe('5');
+    await vi.advanceTimersByTimeAsync(2000);
+    const repeated = await attempt('192.0.2.10');
+    expect(repeated.status).toBe(429);
+    expect(repeated.headers.get('retry-after')).toBe('3');
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+    await attempt('192.0.2.11');
+    await vi.advanceTimersByTimeAsync(3000);
+    await attempt('192.0.2.10');
+    expect(redis.eval).toHaveBeenCalledTimes(3);
+  });
+
   it('distinguishes identical symbols by exact mint and requires pool address agreement', () => {
     const included = [target, USDC_MINT].map(mint => ({ id: 'solana_' + mint, type: 'token',
       attributes: { address: mint, name: 'Synthetic', symbol: 'SAME' } }));

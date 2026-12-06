@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import Image from 'next/image';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -35,9 +36,9 @@ function marketVaults(market: Market | null, now: number) {
     balanceAtomic: BigInt(vault.balanceAtomic), verified: true })) ?? [];
 }
 const presets = [
-  { mint: '7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs', name: 'Wrapped Ether', symbol: 'WETH', label: 'Deep control', unit: 'usd', amount: '250' },
+  { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', name: 'Jupiter', symbol: 'JUP', label: 'Deep control', unit: 'token', amount: '100' },
   { mint: '4SiCx7VTb3iJfErGEXyAK4XKYUpntxWYoxks7NDHpump', poolAddress: '2VXrHBZjLpf7PoLaLi6h8xJiExRid4nVLAWLHhHMGxRj',
-    name: 'GlidePup', symbol: 'GLIDEPUP', label: 'Thin pool', unit: 'usd', amount: '25' },
+    name: 'GlidePup', symbol: 'GLIDEPUP', label: 'Thin pool', unit: 'token', amount: '100000' },
   { mint: 'CKfatsPMUf8SkiURsDXs7eK6GWb4Jsd6UDbs7twMCWxo', name: 'BERN', symbol: 'BERN',
     label: 'Transfer fee', unit: 'token', amount: '100' },
   { mint: '8sWe4GzK1YqG3vyzKHf8ZyB1WB5asofw2o6TqgFePtPo', poolAddress: 'DCyrA6dumbKmSZk77cWv1wfZfjtBDYQjLjoHwvBxK3U1',
@@ -331,7 +332,8 @@ function Workspace() {
   return <div className="exit-app">
     <div className="shell">
       <header className="masthead">
-        <div className="brand"><strong>ExitDepth</strong><span className="brand-caption">See what you could receive when selling a token.</span></div>
+        <div className="brand"><Image className="brand-lockup" src="/exitdepth-lockup.png" width={366} height={96} alt="ExitDepth" loading="eager" unoptimized />
+          <span className="brand-caption">See what you could receive when selling a token.</span></div>
         <div className="header-actions">
           <button className="quiet desktop-help" onClick={() => method.current?.showModal()}>Methodology</button>
           <button className="quiet mobile-help" onClick={() => method.current?.showModal()}>How it works</button>
@@ -508,7 +510,7 @@ function Workspace() {
               <p>Native-output simulations and routed USDC quotes use different output assets unless the route establishes the same pool and asset.</p>
             </div>}
           </details>}
-          <p className="source-links">Nominal comparison assumes 1 USDC = $1. <a href="https://www.coingecko.com/en/api/">CoinGecko reference</a> · <a href="https://jup.ag/">Quote source</a> · <a href="https://explorer.solana.com/">Mint verification</a></p>
+          <p className="source-links">Nominal comparison assumes 1 USDC = $1. <a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> · <a href="https://jup.ag/">Jupiter quote</a> · <a href="https://explorer.solana.com/">Solana mint verification</a></p>
           </div>
           <div className="evidence-column"><section className="panel pool">
             <Title title="Pool liquidity" subtitle={pool ? (pool.dexName ?? pool.dexId ?? 'Selected pool') : 'Indexed reserves for the selected pool'}
@@ -523,7 +525,7 @@ function Workspace() {
               : <p className="empty-panel">{marketBusy ? 'Loading indexed reserves…' : market?.selectedPool.reasonCode === 'ENTITLEMENT_REQUIRED'
                 ? 'CoinGecko pool composition is unavailable with the configured access.' : 'Pool composition is unavailable for this selection.'}</p>}
             <p className="source-links">{market?.selectedPool.retrievedAt && <span>{time(market.selectedPool.retrievedAt)} · </span>}
-              <a href="https://www.coingecko.com/en/api/">CoinGecko API</a> <span>·</span> <a href="https://www.geckoterminal.com/">GeckoTerminal</a>
+              <a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> <span>·</span> <a href="https://www.geckoterminal.com/">On-chain data provided by GeckoTerminal</a>
               {pool && <><span>·</span><a href={'https://www.geckoterminal.com/solana/pools/' + pool.poolAddress}>View pool</a></>}</p>
           </section>
           {evidencePool && selected && <MarketEvidence result={evidence} loading={evidenceQuery.isFetching} now={now}

@@ -55,10 +55,14 @@ async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixe
   return requests;
 }
 
-async function start(page: Page) {
+async function start(page: Page, priced = true) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Deep control', exact: true }).click();
   await expect(page.getByText('Mint fields verified')).toBeVisible();
+  if (priced) {
+    await page.getByRole('button', { name: 'Dollar value', exact: true }).click();
+    await page.getByLabel('Position size').fill('250');
+  }
 }
 
 for (const { width, height, label } of [{ width: 1440, height: 1080, label: 'desktop' },
@@ -114,8 +118,9 @@ test('first visit matches the empty analysis state without requesting providers'
 
 test('token quotes without reference price and blocks over-supply before dispatch', async ({ page }) => {
   const requests = await installMocks(page, { price: false });
-  await start(page);
-  await expect(page.getByRole('status').getByText('Position value is unavailable.', { exact: false })).toBeVisible();
+  await start(page, false);
+  await page.getByRole('button', { name: 'Dollar value', exact: true }).click();
+  await expect(page.getByRole('status').getByText('A current reference price is needed for USD input.')).toBeVisible();
   await page.getByRole('button', { name: 'Token quantity', exact: true }).click();
   await page.getByLabel('Position size').fill('18446744073709551615');
   await page.getByRole('button', { name: 'Analyse exit value' }).click();
@@ -208,7 +213,7 @@ test('keeps token-quantity quotes available when CoinGecko access is unavailable
     } } });
   });
   await page.setViewportSize({ width: 360, height: 800 });
-  await start(page);
+  await start(page, false);
   await expect(page.getByText(/CoinGecko reference pricing is unavailable/)).toBeVisible();
   await page.getByRole('button', { name: 'Token quantity', exact: true }).click();
   await page.getByLabel('Position size').fill('125');

@@ -14,7 +14,7 @@ body { margin: 0; }
 .shell { max-width: 1440px; margin: auto; padding: 0 clamp(16px, 4.45vw, 64px); }
 .masthead { min-height: 73px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .brand, .header-actions { display: flex; align-items: center; gap: clamp(15px, 2.4vw, 33px); }
-.brand strong { font-size: 28px; letter-spacing: -.027em; font-weight: 670; }
+.brand-lockup { width: 137px; height: auto; border-radius: 5px; }
 .brand-caption, .quiet, .inline-link { color: var(--muted); font-size: 13px; }
 .quiet { min-height: 44px; padding-inline: 4px; }
 .quiet:hover, .inline-link:hover, a:hover { color: var(--ink); }
@@ -159,7 +159,7 @@ footer button { min-height: 44px; }
 }
 @media (max-width: 740px) {
   .masthead { min-height: 59px; }
-  .brand strong { font-size: 24px; }
+  .brand-lockup { width: 122px; }
   .brand-caption, .desktop-help { display: none; }
   .mobile-help { display: inline-block; }
   .intro { margin-bottom: 23px; }
