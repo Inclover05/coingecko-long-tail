@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as market } from '../src/app/api/analyze/market/route';
 import { GET as search } from '../src/app/api/search/route';
 import { POST as quote } from '../src/app/api/analyze/quote/route';
+import { agreementConfig, agreementCookie } from '../src/lib/server/agreement';
 import { Coordinator } from '../src/lib/server/coordination';
 import { getVerifiedMarketSnapshot, getVerifiedMintState, getVerifiedPoolVaultMeta } from '../src/lib/server/analysis';
 import { clientBucket } from '../src/lib/server/http';
@@ -73,10 +74,14 @@ describe('M2 request contracts and provider normalization', () => {
     vi.stubEnv('VERCEL_BRANCH_URL', 'branch.vercel.app');
     vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'coingecko-long-tail.vercel.app');
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    vi.stubEnv('RATE_LIMIT_SALT', 'synthetic-origin-test-salt');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const config = agreementConfig();
+    if (config?.status !== 'ready') throw new Error('Expected a configured Production agreement');
     const check = (origin?: string) => quote(request(input, { 'Content-Type': 'application/json',
+      Cookie: agreementCookie + '=' + config.token,
       ...(origin === undefined ? {} : { Origin: origin }) }));
 
-    vi.stubEnv('VERCEL_ENV', 'production');
     for (const origin of ['https://coingecko-long-tail.vercel.app', 'https://generated.vercel.app', undefined]) {
       // Valid input reaches the configuration check and fails closed without Redis.
       expect((await check(origin)).status).toBe(503);

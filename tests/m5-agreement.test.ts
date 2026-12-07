@@ -17,19 +17,21 @@ describe('public release agreement', () => {
     vi.stubEnv('VERCEL', '1');
     vi.stubEnv('VERCEL_ENV', 'production');
     vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', new URL(origin).hostname);
-    vi.stubEnv('EXITDEPTH_OPERATOR', 'Synthetic test operator');
-    vi.stubEnv('EXITDEPTH_PRIVACY_EMAIL', 'privacy@example.invalid');
     vi.stubEnv('EXITDEPTH_AGREEMENT_VERSION', 'test-v1');
     vi.stubEnv('RATE_LIMIT_SALT', 'synthetic-test-salt');
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('keeps protected review unchanged until configured and fails closed if setup is incomplete', () => {
-    vi.stubEnv('EXITDEPTH_PRIVACY_EMAIL', '');
+  it('uses an agreement by default in production and fails closed without a signing salt', () => {
+    vi.stubEnv('RATE_LIMIT_SALT', '');
     const incomplete = agreementConfig();
     expect(incomplete).toEqual({ status: 'incomplete' });
     expect(agreementAccepted(incomplete, undefined)).toBe(false);
     vi.stubEnv('EXITDEPTH_AGREEMENT_VERSION', '');
+    expect(agreementAccepted(agreementConfig(), undefined)).toBe(false);
+    vi.stubEnv('RATE_LIMIT_SALT', 'synthetic-test-salt');
+    expect(agreementConfig()).toMatchObject({ status: 'ready', version: '1' });
+    vi.stubEnv('VERCEL_ENV', 'preview');
     expect(agreementAccepted(agreementConfig(), undefined)).toBe(true);
   });
 

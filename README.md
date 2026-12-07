@@ -6,7 +6,7 @@ It is designed for traders who want to size a potential exit in a long-tail Sola
 
 Built during the December 2026 CoinGecko Long Tail hackathon for the Trading & Financial Markets track.
 
-[ExitDepth release candidate](https://coingecko-long-tail.vercel.app) · Vercel sign-in required during release review.
+[Open ExitDepth](https://coingecko-long-tail.vercel.app)
 
 ## Analyse a position
 
