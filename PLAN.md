@@ -1,7 +1,7 @@
 # PLAN.md — Build and submission roadmap
 
 **Version:** 1.1 | **Date:** 3 December 2026 | **Project:** Solana Exit Liquidity Intelligence (Concept 2B)
-**Authority:** PRD v0.3, CALCULATIONS v0.2, ARCHITECTURE v0.2 (targeted review patch), AGENTS v1.0. **Status:** M0–M4 accepted. M5.1 and M5.2 provisionally accepted. Protected Production is deployed and has passed the primary live flow. Public release remains gated.
+**Authority:** PRD v0.3, CALCULATIONS v0.2, ARCHITECTURE v0.2 (targeted review patch), AGENTS v1.0. **Status:** M0–M4 accepted. The M5 app and repository are public and verified logged out. The approved video link and competition submission are pending.
 **Track:** CoinGecko Long Tail — Trading & Financial Markets. **Budget:** $0 starting; optional $1–2 contingency only with explicit user approval, no automatic upgrades. **Internal submission:** Dec 14; official cutoff Dec 15, confirm exact timezone/time at setup.
 
 ## 1. Operating rhythm and scope lock
@@ -210,9 +210,9 @@ The Liquidity Stress Lab uses a verified single-pool model. A historical reserve
 |---|---|---|
 | M5.1 implementation | Pass | Production-origin behavior verified locally. Canonical verification follows the approved protected Production deployment. |
 | M5.2 candidate assurance | Pass for protected Preview | The deep JUP quote can be unavailable on unverified expiry. LOAD eligibility can change with each pool snapshot. The latest protected ladder and independent parity checks passed. |
-| M5.3 Production | Protected deployment verified | Canonical same-origin analysis passed. Active Production headers and deliberate origin rejection were verified locally against matching source. Separately authenticated HTTP verification hit the existing deployment-access restriction. |
-| M5.4 submission package | Prepared | README, three captures and legal drafts are ready for review. Public app and approved video links are pending. |
-| M5.5 final acceptance | Blocked | Approve publication, verify the required logged-out links and obtain final owner submission approval. |
+| M5.3 Production | Passed | Canonical app is public, with generated and Preview URLs protected. The logged-out flow verified headers, origin checks, agreement, quotes and stress. |
+| M5.4 submission package | Prepared | README, three captures, terms and privacy, and the public app and repository links are ready. The approved video link is pending. |
+| M5.5 final acceptance | Pending video | App and repository passed logged-out checks. Verify the supplied video logged out before owner submission. |
 
 - [x] Recheck the official listing and cutoff, review attribution and data handling, and document the requirements that apply before publication.
 - [x] Revalidate presets, prices, supply and eligible pool in the M5 candidate, recording date and time. The 100 JUP quote failed closed on unverified expiry. The GLIDEPUP and LOAD quotes and the later LOAD and BTV simulations returned usable observations.
@@ -250,7 +250,7 @@ Use the existing accounts and keep secrets in the ignored `.env.local` or the ho
 
 For the M0 search smoke, pipe `COINGECKO_API_KEY`, `UPSTASH_REDIS_REST_URL`, and `UPSTASH_REDIS_REST_TOKEN` from the ignored local configuration to the official Vercel CLI via standard input, targeting **Preview** with the Secret type. Confirm the names, target and secret type by metadata before deploying the verified SHA. The M0 search route needs only those three cloud entries. Under **Settings → Deployment Protection**, keep **Vercel Authentication → All Deployments** enabled. Use same-project OIDC for HTTPS tests and account-authenticated CLI logs to locate opaque request IDs. [Vercel environment variables](https://vercel.com/docs/environment-variables) · [Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication)
 
-**Next action:** carry out the authorized app and repository release and verify both logged out. The separately approved video link is still required. Competition submission remains a separate owner action.
+**Next action:** add the approved public video link once supplied and verify it logged out. Competition submission remains a separate owner action.
 
 ### Competition release candidate — 7 December 2026 WAT
 
@@ -259,3 +259,10 @@ For the M0 search smoke, pipe `COINGECKO_API_KEY`, `UPSTASH_REDIS_REST_URL`, and
 - The bounded Preview check at 09:17 WAT returned 0.118684 USDC for 100,000 GLIDEPUP and 1,030.999606 USDC for 2.5M LOAD. LOAD had an eligible stress snapshot at slot 478515924, with unavailable event coverage. JUP at both 100 and 10,000 tokens correctly withheld an unverified-expiry quote. Use LOAD as the primary demo and as the valid comparison against the thin GLIDEPUP pool. Use JUP to illustrate quote availability. The observations have expired. This check used 12 CoinGecko, 8 RPC and 4 Jupiter requests, 126 Redis REST requests and at most 543 commands. Additional spend was $0.
 - The final credential-free candidate passed TypeScript, ESLint, Vitest 106/106 including C01–C34, the production build, and all 17 one-worker Playwright regressions. A separate agreement browser check passed at 360px with linked policies, readable contrast, keyboard acceptance, direct API rejection before acceptance and persistence until the session marker is cleared. All 64 runtime, test and environment-template files checked matched the tested workspace. The current source and 15 built client assets contained no configured credential values. Protected Production continues to serve the previously accepted version until the owner approves the release and operator details.
 - For the authorized public release, the agreement is enabled by default in Vercel Production. Terms identify the ExitDepth project operator and the privacy policy uses the project's GitHub issue tracker as the initial contact, with private follow-up for personal information. The application requires no personal name or email setting. The single affirmative agreement and provider-route enforcement are retained. [CoinGecko API Terms §7](https://www.coingecko.com/en/api_terms)
+
+### Approved public release — 7 December 2026 WAT
+
+- Published tested runtime `78174e4` on the canonical domain using Vercel Standard Protection. Logged-out canonical HTTPS returned 200. The generated Production and existing Preview URLs both redirected to Vercel Authentication. The GitHub repository, README and Issues pages returned 200 without credentials, and anonymous Git resolved the tested release on `main`. [Public app](https://coingecko-long-tail.vercel.app) · [Public repository](https://github.com/Inclover05/coingecko-long-tail)
+- A fresh Chromium session verified the one-click agreement and policy links, then completed LOAD market evidence, the stress model and the quote ladder. Direct analysis before acceptance returned 403. Opaque and foreign origins returned 400. All four release headers were present. The full flow fit at 1280px desktop and 360px mobile without page overflow.
+- At approximately 14:56 WAT, the 2.5M LOAD test returned 4/4 usable quotes in 5.4 seconds. The recorded custom quote was 1,021.457154 USDC against a $1,096.95 reference. At verified slot `478611510`, the 50% hypothetical stress moved 16.78576169 SOL to 16.168630816 SOL. Incomplete liquidity-event coverage was visible. These samples expired. Six handlers used eight CoinGecko, four RPC and four Jupiter calls, plus 86 Redis REST calls and at most 375 Redis commands. The smallest Jupiter gap was 1,415 ms. Additional spend was $0.
+- The approved video link is the remaining competition deliverable. The competition entry has not been submitted.
