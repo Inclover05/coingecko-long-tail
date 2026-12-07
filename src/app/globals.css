@@ -35,6 +35,13 @@ a { color: var(--muted); }
 .intro h1 { font-size: clamp(30px, 3.4vw, 49px); line-height: 1.12; font-weight: 610; letter-spacing: -.034em; margin-bottom: 9px; }
 .intro p, .welcome-note { color: var(--muted); font-size: 15px; }
 .welcome-note { margin-top: 20px; font-size: 13px; }
+.legal-content { width: min(calc(100% - 32px), 660px); padding-block: clamp(24px, 7vh, 72px); }
+.legal-content h1 { font-size: clamp(26px, 5vw, 42px); }
+.legal-content h2 { font-size: 21px; }
+.legal-content p { color: var(--muted); line-height: 1.6; margin-block: 12px; }
+.legal-content section { margin-block: 28px; scroll-margin-top: 24px; }
+.legal-panel { margin-top: 24px; padding: 18px; }
+.legal-panel .primary { padding-inline: 18px; margin-top: 14px; }
 .start-title { grid-column: 1/-1; font-size: 24px; font-weight: 650; }
 .network-label { font-size: 13px; font-weight: 550; color: var(--muted); margin: 11px 0 9px; }
 .network-label span { font-weight: 450; }

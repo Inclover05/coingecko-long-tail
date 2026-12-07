@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
+import Link from 'next/link';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -106,14 +107,14 @@ async function readJson(path: string, signal: AbortSignal, data?: object) {
   return { payload: await response.json(), status: response.status, retryAfter: response.headers.get('retry-after') };
 }
 
-export function ExitDepth() {
+export function ExitDepth({ showLegal }: { showLegal: boolean }) {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: {
     retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchOnMount: false, staleTime: Infinity, gcTime: 60_000,
   } } }));
-  return <QueryClientProvider client={client}><Workspace /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><Workspace showLegal={showLegal} /></QueryClientProvider>;
 }
 
-function Workspace() {
+function Workspace({ showLegal }: { showLegal: boolean }) {
   const [field, setField] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -341,7 +342,7 @@ function Workspace() {
       </header>
       <main className={selected ? 'workspace' : 'welcome'}>
         {!selected ? <div className="intro"><h1>Understand your exit before selling.</h1>
-          <p>Enter a token and an amount to compare the current quoted value with its reference price.</p></div>
+          <p>Compare what your Solana position is worth at CoinGecko’s reference price with what a sale could return in USDC.</p></div>
           : <h1 className="network-label">Exit analysis <span>· Solana</span></h1>}
         <form className="panel controls" onSubmit={analyze}>
           {!selected && <h2 className="start-title">Start an analysis</h2>}
@@ -370,6 +371,7 @@ function Workspace() {
                   : query.data?.status === 'throttled' ? 'Search rate limited. Try again shortly.'
                   : query.data?.status === 'unavailable' ? 'Search unavailable. Try again.'
                   : 'No indexed token or pool matches.'}</p>}
+              {!!results?.length && <p className="source-links"><a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a></p>}
             </div>}
           </div>
           <div className="amount-control">
@@ -386,7 +388,7 @@ function Workspace() {
           <button type="submit" className="primary" disabled={!selected || marketBusy || execution?.running}>
             {execution?.running ? 'Analysing…' : 'Analyse exit value'} <Icon kind="arrow" /></button>
           <div className="presets" aria-label="Example tokens">
-            <span>New here? Try an example:</span>
+            <span>New here? Start with Liquidity simulation.</span>
             {presets.map(preset => <button className="chip" key={preset.mint} type="button" aria-pressed={preset.mint === selected?.mint}
               onClick={() => select(preset, preset)}>{preset.label}</button>)}
           </div>
@@ -537,7 +539,7 @@ function Workspace() {
             refresh={() => { void evidenceQuery.refetch(); }} preset={() => select(simulationPreset, simulationPreset)} />}
         </div>}
       </main>
-      <footer className={!selected ? 'welcome-footer' : undefined}><span>Market data · <a href="https://www.coingecko.com/en/api/">CoinGecko API</a> · <a href="https://www.geckoterminal.com/">GeckoTerminal</a></span>
+      <footer className={!selected ? 'welcome-footer' : undefined}><span><a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> · <a href="https://www.geckoterminal.com/">GeckoTerminal</a>{showLegal && <> · <Link href="/legal#terms">Terms</Link> · <Link href="/legal#privacy">Privacy</Link></>}</span>
         <button className="inline-link" onClick={() => method.current?.showModal()}>Data sources &amp; methodology</button></footer>
     </div>
     <dialog ref={method} className="method" aria-labelledby="method-title">

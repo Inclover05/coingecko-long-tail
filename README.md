@@ -1,14 +1,16 @@
 # ExitDepth
 
-ExitDepth compares an indicative Solana token position value with a current Jupiter quote to USDC. CoinGecko pool composition and sampled activity provide context. For verified Meteora DAMM v2 pools, the Stress Lab estimates single-pool native output after a hypothetical proportional reserve reduction.
+A displayed token price can value a position at thousands of dollars even when selling that position would return much less. ExitDepth compares a CoinGecko reference valuation with size-specific Jupiter quotes to USDC, shows the underlying market evidence, and lets traders stress-test a verified Solana pool.
 
 It is designed for traders who want to size a potential exit in a long-tail Solana market, where liquidity can be thin and a reference price may be a poor guide to proceeds. The application is read-only and non-custodial. No wallet or transaction is needed.
+
+Built during the December 2026 CoinGecko Long Tail hackathon for the Trading & Financial Markets track.
 
 [ExitDepth release candidate](https://coingecko-long-tail.vercel.app) · Vercel sign-in required during release review.
 
 ## Analyse a position
 
-1. **Exit Analysis** uses a verified mint and an input in dollars or tokens. It compares a fixed reference valuation with up to four bounded token-to-USDC quotes. The chart and numerical table preserve missing points and signed value gaps.
+1. **Exit Analysis** uses a verified mint and an input in dollars or tokens. It compares a fixed reference valuation with up to four bounded token-to-USDC quotes. The chart and numerical table preserve missing points and signed value gaps. Start with **Liquidity simulation** to see the quote ladder, market evidence and Stress Lab in a single analysis.
 2. **Market Evidence** adds indexed pool composition, sampled token-wide trades, holder concentration and supported liquidity events. Each view shows its scope and freshness or explains why data is unavailable.
 3. **Liquidity Stress Lab** models a fixed token amount after a proportional reduction in both tracked reserves of one verified pool. The slider uses local calculations and reports native output. An indexed removal can anchor a new hypothetical against a verified current reserve when it has a compatible quantity inside the reported window.
 

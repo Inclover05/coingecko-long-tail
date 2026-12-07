@@ -3,12 +3,13 @@ import 'server-only';
 import { createHmac, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { z } from 'zod';
+import { agreementAccepted, agreementConfig } from './agreement';
 import { Coordinator, ServiceError } from './coordination';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 const cap = 8 * 1024;
 
-function originAllowed(request: Request) {
+export function originAllowed(request: Request) {
   const supplied = request.headers.get('origin');
   if (supplied === null) return true;
   const url = new URL(request.url);
@@ -31,7 +32,7 @@ export function clientBucket(headers: Headers) {
   return createHmac('sha256', salt).update(ip).digest('hex');
 }
 
-class BodyError extends Error {
+export class BodyError extends Error {
   constructor(readonly status: 400 | 413 | 415) { super('Invalid request'); }
 }
 
@@ -99,6 +100,10 @@ export async function handleRequest<T>(request: Request, route: Route, parse: (s
     if (!originAllowed(request)) throw new BodyError(400);
     const input = await parse(signal);
     if (input === null || input === undefined) throw new BodyError(400);
+    const config = agreementConfig();
+    if (config && !agreementAccepted(config, request.headers.get('cookie')?.match(/(?:^|;\s*)exitdepth-agreement=([^;]+)/)?.[1])) {
+      return json({ status: 'unavailable', reasonCode: 'AGREEMENT_REQUIRED' }, 403);
+    }
     const client = clientBucket(request.headers);
     const bucket = route + ':' + client;
     const until = routeDenials.get(bucket);
