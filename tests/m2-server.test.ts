@@ -6,7 +6,7 @@ import { agreementConfig, agreementCookie } from '../src/lib/server/agreement';
 import { Coordinator } from '../src/lib/server/coordination';
 import { getVerifiedMarketSnapshot, getVerifiedMintState, getVerifiedPoolVaultMeta } from '../src/lib/server/analysis';
 import { clientBucket } from '../src/lib/server/http';
-import { decodeMint, parsePoolResponse, parseRpcJson, parseSearch, providerRetrySeconds } from '../src/lib/server/providers';
+import { decodeMint, jupiterOrder, parsePoolResponse, parseRpcJson, parseSearch, providerRetrySeconds } from '../src/lib/server/providers';
 import { pool, target, vaultA } from './m1-fixtures';
 import { TOKEN_PROGRAM, USDC_MINT } from '../src/lib/solana/validation';
 
@@ -136,6 +136,37 @@ describe('M2 request contracts and provider normalization', () => {
     expect(decodeMint(mintAccount(19))).toMatchObject({ decimals: 19 });
   });
 
+  it('handles exact symbols, duplicate symbols, and missing assets without surfacing unrelated counterparts', () => {
+    const response = { data: [rawPool, { ...rawPool, id: 'solana_' + vaultA,
+      attributes: { ...rawPool.attributes, address: vaultA }, relationships: { ...rawPool.relationships,
+        base_token: relationship('solana_' + vaultA) } }], included: [
+      [target, 'JUP', 'Jupiter'], [vaultA, 'JupUSD', 'Jupiter USD'], [USDC_MINT, 'USDC', 'USD Coin'],
+    ].map(([mint, symbol, name]) => ({ id: 'solana_' + mint, type: 'token', attributes: { address: mint, symbol, name } })) };
+    expect(parseSearch(response, 'JUP').map(row => row.symbol)).toEqual(['JUP', 'JupUSD']);
+    expect(parseSearch(response, 'USDC').map(row => row.mint)).toEqual([USDC_MINT]);
+    expect(parseSearch(response, target).map(row => row.mint)).toEqual([target]);
+    expect(parseSearch(response, 'nonexistent')).toEqual([]);
+    for (const row of response.included.slice(0, 2)) row.attributes.symbol = 'GLIDEPUP';
+    expect(parseSearch(response, 'glidepup').map(row => row.mint)).toEqual([target, vaultA]);
+  });
+
+  it('admits the same read-only Jupiter routing policy before dispatch', async () => {
+    const service = coordinator();
+    const permit = vi.spyOn(service, 'permit').mockResolvedValue(undefined);
+    const fetch = vi.fn(async (url: URL, init: RequestInit) => {
+      expect(permit).toHaveBeenCalledWith('jupiter', { client: 'synthetic' });
+      expect(url.origin + url.pathname).toBe('https://api.jup.ag/swap/v2/order');
+      expect(Object.fromEntries(url.searchParams)).toEqual({ inputMint: target, outputMint: USDC_MINT,
+        amount: '10', excludeRouters: 'jupiterz' });
+      expect(init.method ?? 'GET').toBe('GET');
+      return Response.json({ router: 'metis' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    await expect(jupiterOrder(service, target, USDC_MINT, '10', { client: 'synthetic' }))
+      .resolves.toMatchObject({ httpStatus: 200, body: { router: 'metis' } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects above-supply and RPC errors before Jupiter, and handles the USDC identity', async () => {
     let rpcError = false;
     const fetch = vi.fn(async (_url: URL, init: RequestInit) => {
@@ -174,10 +205,10 @@ describe('M2 request contracts and provider normalization', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes an expired market batch independently from simultaneous mint and metadata reads', async () => {
+  it.each([-1, 4000])('refreshes a market batch with %i ms remaining independently from mint and metadata reads', async remaining => {
     const values = new Map<string, string>([
       ['exitdepth:v2:solana:cache:market-snapshot:' + [target, pool, USDC_MINT].join(':'),
-        JSON.stringify({ expiresAt: new Date(Date.now() - 1).toISOString(), identity: { slot: '1' } })],
+        JSON.stringify({ expiresAt: new Date(Date.now() + remaining).toISOString(), identity: { slot: '1' } })],
     ]);
     redis.get.mockImplementation(async (key: string) => values.get(key) ?? null);
     redis.set.mockImplementation(async (key: string, value: string) => {

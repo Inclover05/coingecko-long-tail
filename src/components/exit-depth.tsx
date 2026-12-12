@@ -18,6 +18,8 @@ import type { ChartPoint } from './exit-chart';
 import { evidenceResult } from '../lib/contracts/evidence';
 import { MarketEvidence, StressLab, evidenceFresh } from './market-evidence';
 import { routeProvenance } from '../lib/math/route-provenance';
+import { ANALYSIS_CLOCK_HEADER, ANALYSIS_START_HEADROOM_MS, hasTimeRemaining, serverTimeAtReceipt } from '../lib/contracts/analysis-time';
+import { JUPITER_QUOTE_SETTINGS, QUOTE_MAX_AGE_MS } from '../lib/contracts/quote-expiry';
 
 const ExitChart = dynamic(() => import('./exit-chart').then(module => module.ExitChart), {
   ssr: false, loading: () => <div className="chart skeleton" aria-label="Loading exit curve" />,
@@ -46,6 +48,11 @@ const presets = [
     name: 'LOAD', symbol: 'LOAD', label: 'Liquidity simulation', unit: 'token', amount: '2500000' },
 ] as const;
 const simulationPreset = presets[3];
+const skippedReason: Record<string, string> = {
+  duplicate: 'Already included at the same token quantity', over_supply: 'Above verified mint supply',
+  u64_overflow: 'Above the supported atomic amount', zero_amount: 'Below one atomic unit',
+  invalid_amount: 'Below one atomic unit or invalid quantity',
+};
 const statusText: Record<string, string> = {
   no_route: 'No full route', throttled: 'Rate limited', stale: 'Expired', partial: 'Partial quote', invalid: 'Invalid position',
   incompatible: 'Incompatible quote', unsupported: 'Unsupported', unavailable: 'Unavailable', identity: 'Already in USDC',
@@ -67,6 +74,7 @@ const quoteReason: Record<string, string> = {
   TIMEOUT: 'The quote or verification timed out.',
   UNAVAILABLE: 'The request could not be verified within the analysis window.',
   UNSUPPORTED: 'The mint or provider response is unsupported.',
+  EXCLUDED_ROUTER: 'The returned route falls outside this analysis’s routing policy.',
 };
 
 function amount(value: string | null | undefined, max = 2) {
@@ -83,7 +91,8 @@ const usd = (value: string | null | undefined, decimals = 2) => value == null ? 
 const percent = (value: string | null | undefined) => value == null ? '—' : amount(value) + '%';
 const short = (address: string) => address.slice(0, 6) + '…' + address.slice(-5);
 const time = (value: string) => new Date(value).toISOString().slice(11, 19) + ' UTC';
-const currentTime = () => Date.now();
+const wallTime = () => Date.now();
+const monotonicTime = () => performance.now();
 const capped = (value: string | null | undefined) => {
   if (value == null) return null;
   const numeric = Number(value);
@@ -102,9 +111,21 @@ function Title({ title, subtitle, right }: { title: string; subtitle?: string; r
 }
 
 async function readJson(path: string, signal: AbortSignal, data?: object) {
+  const started = performance.now();
   const response = await fetch(path, { signal, cache: 'no-store', ...(data ? { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}) });
-  return { payload: await response.json(), status: response.status, retryAfter: response.headers.get('retry-after') };
+  const received = performance.now();
+  const clockHeader = response.headers.get(ANALYSIS_CLOCK_HEADER);
+  const sentAt = serverTimeAtReceipt(clockHeader, 0);
+  const serverNow = serverTimeAtReceipt(clockHeader, received - started);
+  if (clockHeader && serverNow === null) throw new Error('Invalid analysis response clock');
+  return { payload: await response.json(), status: response.status, retryAfter: response.headers.get('retry-after'),
+    clock: serverNow === null || sentAt === null ? null : { serverNow, received, sentAt } };
+}
+
+function futureObservation(observation: { observedAt: string | null; retrievedAt: string | null }, sentAt: number | undefined) {
+  return sentAt !== undefined && [observation.observedAt, observation.retrievedAt]
+    .some(timestamp => timestamp !== null && Date.parse(timestamp) > sentAt);
 }
 
 export function ExitDepth({ showLegal }: { showLegal: boolean }) {
@@ -133,10 +154,25 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
   const marketRequest = useRef<AbortController | null>(null);
   const quoteRequest = useRef<AbortController | null>(null);
   const method = useRef<HTMLDialogElement>(null);
+  const serverOffset = useRef<number | null>(null);
+  const lastServerTime = useRef(0);
+  const analysisTime = () => serverOffset.current === null ? wallTime()
+    : Math.max(lastServerTime.current, serverOffset.current + monotonicTime());
+
+  function syncTime(reply: Awaited<ReturnType<typeof readJson>>) {
+    const previous = analysisTime();
+    if (reply.clock) {
+      const offset = reply.clock.serverNow - reply.clock.received;
+      if (serverOffset.current !== null) lastServerTime.current = previous;
+      serverOffset.current = offset;
+    }
+    const current = analysisTime();
+    setNow(current);
+    return current;
+  }
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => { clearInterval(timer); marketRequest.current?.abort(); quoteRequest.current?.abort(); };
+    return () => { marketRequest.current?.abort(); quoteRequest.current?.abort(); };
   }, []);
 
   useEffect(() => {
@@ -169,16 +205,34 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
       if (!data.success || data.data.mint !== evidenceMint || data.data.poolAddress !== evidencePool || data.data.analysisId !== analysisId) {
         throw new Error('Evidence request unavailable');
       }
+      if (!signal.aborted && serverOffset.current === null) syncTime(reply);
       return data.data;
     },
   });
   const evidence = evidenceQuery.data ?? null;
+  useEffect(() => {
+    function update() { setNow(analysisTime()); }
+    const deadlines = [market?.identity, market?.referencePrice, market?.selectedPool, market?.knownVaults,
+      market?.outputReferencePrice, evidence?.model, evidence?.trades, evidence?.holders, evidence?.liquidity,
+      execution?.context.reference, execution?.context.verification, ...(execution?.attempts.map(attempt => attempt.outcome) ?? [])]
+      .flatMap(value => value?.expiresAt ? [Date.parse(value.expiresAt)] : []);
+    for (const value of [execution?.context.reference, execution?.context.verification,
+      ...(execution?.attempts.map(attempt => attempt.outcome) ?? [])]) {
+      if (value?.retrievedAt) deadlines.push(Date.parse(value.retrievedAt) + QUOTE_MAX_AGE_MS + 1);
+      if (value?.observedAt) deadlines.push(Date.parse(value.observedAt) + QUOTE_MAX_AGE_MS + 1);
+    }
+    const current = analysisTime();
+    const next = Math.min(...deadlines.filter(expiry => expiry > now));
+    const timer = Number.isFinite(next) ? setTimeout(update, Math.max(0, Math.ceil(next - current))) : undefined;
+    document.addEventListener('visibilitychange', update);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
+  }, [market, evidence, execution, now]);
   const results = searchVisible && field.trim() === searchTerm ? query.data?.data : null;
   const identity = market?.identity.data;
   const mint = identity ? mintSnapshotFromWire(identity) : null;
-  const marketFresh = identity && market?.identity.expiresAt && Date.parse(market.identity.expiresAt) > now;
+  const marketFresh = market?.identity.status === 'ok' && isCurrentQuote(market.identity, now);
   const reference = market?.referencePrice;
-  const price = reference?.status === 'ok' && reference.expiresAt && Date.parse(reference.expiresAt) > now
+  const price = reference?.status === 'ok' && isCurrentQuote(reference, now)
     ? reference.data.priceUsd : null;
   const normalized = mint ? normalizePosition(fixed ? { unit: 'token', value: fixed.tokenQuantity } : { unit, value: entry, roundDown },
     mint, price, marketVaults(market, now)) : null;
@@ -187,6 +241,10 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
   const custom = cohort?.points.find(point => point.amountAtomic === execution?.position.amountAtomic.toString());
   const customAttempt = execution?.attempts.find(point => point.amountAtomic === execution.position.amountAtomic);
   const signedGap = custom?.metrics?.shortfallPercent;
+  const verifiedModel = evidence?.model?.status === 'ok' && evidenceFresh(evidence.model, now) ? evidence.model.data : null;
+  const fixedAmount = execution?.position.amountAtomic ?? (normalized?.status === 'ok' ? normalized.amountAtomic : null);
+  const exceedsVerifiedVaultBound = verifiedModel && mint?.decimals === verifiedModel.inputDecimals && fixedAmount !== null
+    && fixedAmount > BigInt(verifiedModel.supply) - BigInt(verifiedModel.physicalInput);
   const customShare = custom?.metrics?.referenceUsd
     ? comparisonShare(custom.metrics.proceedsUsdc, custom.metrics.referenceUsd) : null;
 
@@ -201,7 +259,7 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
     marketRequest.current?.abort();
     const controller = new AbortController();
     marketRequest.current = controller;
-    setNow(currentTime());
+    setNow(analysisTime());
     setMarketBusy(true);
     setMarketMessage('');
     try {
@@ -209,14 +267,17 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
         { mint: selection.mint, poolAddress: selection.poolAddress });
       if (controller.signal.aborted) return;
       const parsed = marketResult.safeParse(omitRequestId(reply.payload));
-      if (!parsed.success || parsed.data.mint !== selection.mint) {
+      if (!parsed.success || parsed.data.mint !== selection.mint
+        || [parsed.data.identity, parsed.data.referencePrice].some(value => futureObservation(value, reply.clock?.sentAt))) {
         setMarketMessage(reply.status === 429 ? 'Market data is rate limited. Try again shortly.'
           : reply.status === 400 ? 'This pool does not match the selected mint.' : 'Market data is unavailable. Try again.');
         return;
       }
+      syncTime(reply);
       setMarket(parsed.data);
       if (parsed.data.identity.status !== 'ok') setMarketMessage(parsed.data.identity.status === 'throttled'
         ? 'Token verification is rate limited. Try again shortly.' : 'Token supply and precision could not be verified.');
+      return parsed.data;
     } catch {
       if (!controller.signal.aborted) setMarketMessage('Market data is unavailable. Try again.');
     } finally {
@@ -239,6 +300,7 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
 
   function changeUnit(next: PositionUnit) {
     if (next === unit) return;
+    if (marketBusy) stopQuote();
     if (normalized?.status === 'ok') {
       const projected = projectPositionUnit(normalized, next);
       if (projected.value === null) { setNotice('A current reference price is needed for USD input.'); return; }
@@ -248,15 +310,22 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
     setUnit(next);
   }
 
-  async function analyze(event?: FormEvent, refreshed?: Market) {
-    event?.preventDefault();
-    if (!selected || marketBusy) return;
-    const current = refreshed ?? market;
-    if (!current?.identity.data || !current.identity.expiresAt || Date.parse(current.identity.expiresAt) <= Date.now()) {
-      setNotice('Refresh the token data before requesting a quote.');
+  async function analyze(event: FormEvent) {
+    event.preventDefault();
+    if (!selected || marketBusy || execution?.running) return;
+    stopQuote();
+    const controller = new AbortController();
+    quoteRequest.current = controller;
+    const start = analysisTime();
+    const needsRefresh = !market?.identity.data || !hasTimeRemaining(market.identity.expiresAt, start, ANALYSIS_START_HEADROOM_MS)
+      || (market.referencePrice.status === 'ok' && !hasTimeRemaining(market.referencePrice.expiresAt, start, ANALYSIS_START_HEADROOM_MS));
+    const current = needsRefresh ? await loadMarket(selected) : market;
+    if (controller.signal.aborted) return;
+    const at = analysisTime();
+    if (current?.identity.status !== 'ok' || !isCurrentQuote(current.identity, at)) {
+      setNotice('Current mint verification is required. Try Analyse exit value again.');
       return;
     }
-    const at = Date.now();
     const ref = current.referencePrice;
     const currentPrice = ref.data && ref.retrievedAt && isCurrentQuote({ ...ref, retrievedAt: ref.retrievedAt }, at)
       ? ref.data.priceUsd : null;
@@ -264,14 +333,9 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
     const input = fixed ? { unit: 'token' as const, value: fixed.tokenQuantity } : { unit, value: entry, roundDown };
     const ladder = planQuoteLadder(input, rpc, currentPrice, marketVaults(current, at));
     if (ladder.status !== 'ok') { setNotice(reasonText[ladder.reason] ?? 'Enter a valid position.'); return; }
-    quoteRequest.current?.abort();
-    setNotice('');
-    setZoom(false);
-    const controller = new AbortController();
-    quoteRequest.current = controller;
     const context: Context = { analysisId: crypto.randomUUID(), mint: selected.mint, decimals: rpc.decimals!,
       customAmountAtomic: ladder.position.amountAtomic, supplySlot: rpc.slot, poolAddress: current.selectedPool.data?.poolAddress ?? null,
-      settingsKey: 'jupiter-swap-v2:takerless', reference: currentPrice && ref.retrievedAt
+      settingsKey: JUPITER_QUOTE_SETTINGS, verification: current.identity, reference: currentPrice && ref.retrievedAt
         ? { priceUsd: currentPrice, observedAt: ref.observedAt, retrievedAt: ref.retrievedAt, expiresAt: ref.expiresAt } : null };
     const planned = (selected.mint === USDC_MINT ? ladder.requests.slice(0, 1) : ladder.requests).map(point => point.amountAtomic);
     const key = analysisKey(context);
@@ -288,9 +352,10 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
           const parsed = quoteResult.safeParse(omitRequestId(reply.payload));
           outcome = parsed.success && parsed.data.analysisId === context.analysisId ? parsed.data.result
             : missingQuote(reply.status === 429 ? 'throttled' : 'unavailable', reply.retryAfter);
+          if (futureObservation(outcome, reply.clock?.sentAt)) outcome = missingQuote('unavailable');
+          if (!controller.signal.aborted) syncTime(reply);
         } catch { outcome = missingQuote('unavailable'); }
         if (controller.signal.aborted) break;
-        setNow(Date.now());
         setExecution(previous => previous?.context === context
           ? { ...previous, attempts: [...previous.attempts, { amountAtomic, outcome, analysisKey: key }] } : previous);
       }
@@ -301,7 +366,7 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
     }
   }
 
-  const displayedReference = execution?.context.reference && isCurrentQuote(execution.context.reference, now)
+  const displayedReference = execution?.context.reference && !cohort?.comparisonExpired
     ? execution.context.reference.priceUsd : null;
   const rows = execution?.planned.map(amountAtomic => {
     const position = ladderPosition(amountAtomic, execution.context.decimals, displayedReference);
@@ -325,10 +390,12 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
     && last - first < (chart.at(-1)!.size - chart[0].size) / 2;
   const visibleChart = zoom && zoomAvailable ? chart.filter(point => point.size >= first && point.size <= last) : chart;
   const provenance = customAttempt?.outcome.status === 'ok' && custom?.status === 'ok'
-    ? routeProvenance(customAttempt.outcome.data, evidenceFresh(evidence?.model, now) ? evidence?.model?.data ?? null : null) : [];
+    ? routeProvenance(customAttempt.outcome.data, verifiedModel) : [];
+  const matchedLegs = provenance.flatMap((leg, index) => leg.match === 'verified' ? [index + 1] : []);
   const poolCurrent = pool && market?.selectedPool.expiresAt && Date.parse(market.selectedPool.expiresAt) > now;
   const quoteStatus = execution?.running && !custom ? 'Requesting quote…'
-    : custom?.status === 'ok' ? 'Quoted' : custom?.status ? statusText[custom.status] : 'Waiting for a position';
+    : custom?.status === 'ok' ? (cohort?.comparisonExpired ? 'Quote only' : 'Quoted')
+      : custom?.status ? statusText[custom.status] : 'Waiting for a position';
 
   return <div className="exit-app">
     <div className="shell">
@@ -362,7 +429,7 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
             </div>
             {searchVisible && <div className="search-results" aria-label="Token search results" aria-live="polite">
               {results?.length ? results.map((row: Candidate) => <button type="button" key={row.mint} onClick={() => select(row)}>
-                <span><strong>{row.symbol ?? 'Token'}</strong> {row.name ?? ''}<small>{short(row.mint)} · {row.dexName ?? row.dexId ?? 'Indexed pool'}</small></span>
+                <span><strong>{row.symbol ?? 'Token'}</strong> {row.name ?? ''}<small title={row.mint}>Mint {short(row.mint)} · {row.dexName ?? row.dexId ?? 'Indexed pool'}</small></span>
                 <span>{usd(row.indexedTvlUsd)}<small>Indexed TVL</small></span></button>)
                 : <p>{query.isFetching || field.trim() !== searchTerm ? 'Looking up Solana tokens…'
                   : query.isError ? 'Search unavailable. Edit the query to try again.'
@@ -386,12 +453,15 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
             </div>
           </div>
           <button type="submit" className="primary" disabled={!selected || marketBusy || execution?.running}>
-            {execution?.running ? 'Analysing…' : 'Analyse exit value'} <Icon kind="arrow" /></button>
+            {marketBusy ? 'Verifying market…' : execution?.running ? 'Analysing…' : 'Analyse exit value'} <Icon kind="arrow" /></button>
           <div className="presets" aria-label="Example tokens">
-            <span>New here? Start with Liquidity simulation.</span>
+            <span>Start with <strong>Liquidity simulation</strong> to load 2,500,000 LOAD, then choose <strong>Analyse exit value</strong>.</span>
             {presets.map(preset => <button className="chip" key={preset.mint} type="button" aria-pressed={preset.mint === selected?.mint}
               onClick={() => select(preset, preset)}>{preset.label}</button>)}
           </div>
+          {!selected && <details className="preset-guide"><summary>Compare the examples</summary>
+            <p>Deep control uses JUP as a liquid reference. Thin pool shows GLIDEPUP’s indexed reserves and route limits. Transfer fee shows BERN’s fee metadata. Liquidity simulation pairs the LOAD ladder with a verified single-pool stress test when eligible.</p>
+          </details>}
         </form>
         {!selected && <p className="welcome-note">No wallet needed. No trade will be placed.</p>}
         {selected && <div className="token-meta">
@@ -402,7 +472,6 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
           {normalized?.status === 'ok' && <span>{amount(normalized.tokenQuantity, 18)} {selectedSymbol}</span>}
           {price && <span>{usd(price, 8)} per token</span>}
           {normalized?.status === 'ok' && normalized.roundingLoss !== '0' && <span>Rounded down by {amount(normalized.roundingLoss, 18)} {normalized.input.unit === 'usd' ? 'USD' : selectedSymbol}</span>}
-          <button className="inline-link" onClick={() => { stopQuote(); void loadMarket(selected); }} disabled={marketBusy}>Refresh market data</button>
         </div>}
         {reference?.reasonCode === 'ENTITLEMENT_REQUIRED' && <p className="notice" role="status">
           CoinGecko reference pricing is unavailable with the configured access. Select Token quantity to request a quote without a reference valuation.
@@ -416,8 +485,9 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
         {identity?.transferFee.status === 'present' && <p className="notice" role="status">This token has a transfer fee.
           {identity.transferFee.active ? ' Active schedule: ' + identity.transferFee.active.basisPoints + ' bps, cap ' + identity.transferFee.active.maximumFeeAtomic + ' atomic units.'
             : ' The active rate is unavailable.'} The quote is shown as returned.</p>}
-        {normalized?.status === 'ok' && normalized.exceedsOutsideKnownVaults && <p className="notice" role="status">
-          This position exceeds the upper bound on supply outside the known vaults.</p>}
+        {(exceedsVerifiedVaultBound || (normalized?.status === 'ok' && normalized.exceedsOutsideKnownVaults)) && <p className="notice" role="status">
+          This position exceeds the upper bound on supply outside verified vaults{exceedsVerifiedVaultBound ? ` at Solana slot ${verifiedModel.slot}` : ''}.
+          The bound covers the verified vaults available here. Circulating supply and wallet balances are separate measures.</p>}
         {selected && <div className="dashboard">
           <div className="panel primary-analysis">
           <section className="result">
@@ -435,17 +505,22 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
                   : custom ? 'Quoted proceeds for the selected position.' : 'Request a read-only quote for this position.'}
                   {custom?.metrics?.referenceUsd && <> From a position valued at {usd(custom.metrics.referenceUsd)}.</>}</p></div>
               <dl className="result-stats">
-                <div><dt>Position value</dt><dd>{usd(displayedReference ? execution?.position.referenceUsd : null)}</dd></div>
-                <div><dt>Value gap</dt><dd className={signedGap?.startsWith('-') ? 'positive' : 'gap'}>{percent(signedGap)}</dd></div>
+                <div><dt>CoinGecko reference</dt><dd>{usd(displayedReference ? execution?.position.referenceUsd : null)}</dd></div>
+                <div><dt>Valuation gap</dt><dd className={signedGap?.startsWith('-') ? 'positive' : 'gap'}>{percent(signedGap)}</dd></div>
               </dl>
             </div>
             {customShare && <ShareBar share={customShare} scale={comparisonMax} />}
+            {cohort?.comparisonExpired && <p className="notice" role="status">Frozen comparison expired. Any current Jupiter quotes are shown on their own. Choose Analyse exit value to refresh and compare again.</p>}
+            {custom?.status === 'ok' && <p className="muted">Jupiter estimates USDC proceeds. Actual fills can differ. The valuation gap includes differences between the indexed reference and the route, at nominal 1 USDC = $1.</p>}
             <div className="result-foot">
               <span>{customAttempt?.outcome.retrievedAt ? 'Retrieved ' + time(customAttempt.outcome.retrievedAt) : 'Read-only analysis'}
                 {customAttempt?.outcome.expiresAt ? ' · Expires ' + time(customAttempt.outcome.expiresAt) : ''}</span>
               {custom?.metrics?.differenceUsd != null && <span className={signedGap?.startsWith('-') ? 'positive' : 'gap'}>{usd(custom.metrics.differenceUsd)} gap</span>}
               {customAttempt?.outcome.status === 'throttled' && <span role="status">Retry in {customAttempt.outcome.retryAfterSeconds ?? 'a few'} seconds</span>}
             </div>
+            {custom?.status === 'ok' && pool && <p className="muted">{matchedLegs.length
+              ? `Jupiter route ${matchedLegs.length === 1 ? 'leg' : 'legs'} ${matchedLegs.join(', ')} match${matchedLegs.length === 1 ? 'es' : ''} the verified ${pool.dexName ?? 'selected'} pool.`
+              : 'The CoinGecko pool is the selected market reference. Its match to a Jupiter route leg is unverified.'}</p>}
           </section>
           <section className="curve">
             <Title title="How size changes your exit" subtitle={referenceAxis ? 'Quoted proceeds vs. reference value' : 'Quoted proceeds by position size'} />
@@ -479,13 +554,14 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
               <p>{cohort?.points.filter(point => point.status === 'ok').length ?? 0}/{rows.length} current quotes
                 {cohort?.spanMs != null ? ' · ' + (cohort.spanMs / 1000).toFixed(1) + 's collection span' : ''}
                 {cohort?.routesDiffer ? ' · Routes differ' : ''}</p>
-              {cohort?.routesDiffer && <p>Size effects compare observed quotes across routes.</p>}
+              {cohort?.state === 'multiple' && <p>Size effect is the change in USDC per token versus the smallest comparable quote{cohort.routesDiffer ? ', across routes' : ''}.</p>}
               {rows.some(row => row.comparison) && <p>Bars show the quoted share of each position. {comparisonMax > 100 && 'Marker = 100%'}</p>}
               {cohort && !execution.running && <p>{execution.timedOut
                 ? 'The analysis window ended before all sizes returned. The threshold is unavailable.' : thresholdText(cohort.threshold)}</p>}
               {execution.skipped.length > 0 && <details><summary>Skipped sizes ({execution.skipped.length})</summary>
                 <ul>{execution.skipped.map((row, index) => <li key={index}>{row.presetUsd ? '$' + row.presetUsd
-                  : row.amountAtomic?.toString() ? row.amountAtomic.toString() + ' atomic units' : row.kind.replaceAll('_', ' ')} · {row.reason.replaceAll('_', ' ')}</li>)}</ul></details>}
+                  : row.amountAtomic !== undefined ? amount(ladderPosition(row.amountAtomic, execution.context.decimals, null)?.tokens, 18) + ' ' + selectedSymbol
+                    : row.kind.replaceAll('_', ' ')} · {skippedReason[row.reason] ?? reasonText[row.reason] ?? row.reason.replaceAll('_', ' ')}</li>)}</ul></details>}
             </div>}
           </section>
           {execution && <details className="quote-details">
@@ -493,14 +569,16 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
             <dl className="detail-list">
               <div><dt>Position quantity</dt><dd>{amount(execution.position.tokenQuantity, 18)} {selectedSymbol}</dd></div>
               <div><dt>Effective quoted price</dt><dd>{amount(custom?.metrics?.effectiveUsdcPerToken, 12)} USDC / token</dd></div>
-              <div><dt>Frozen reference price</dt><dd>{usd(execution.position.referencePrice, 12)}</dd></div>
+              <div><dt>{cohort?.comparisonExpired ? 'Recorded reference price (expired)' : 'Frozen reference price'}</dt><dd>{usd(execution.position.referencePrice, 12)}
+                {execution.context.reference && <small> · {time(execution.context.reference.retrievedAt)}</small>}</dd></div>
+              {execution.context.verification && <div><dt>Position verification</dt><dd>Solana slot {execution.context.supplySlot.toString()} · {time(execution.context.verification.retrievedAt)}</dd></div>}
             </dl>
             {customAttempt?.outcome.status === 'ok' && <p>
               {customAttempt.outcome.data.router ?? 'Router unavailable'}
               {customAttempt.outcome.data.route.length > 0 && ' · ' + customAttempt.outcome.data.route.map(leg => leg.label ?? 'Unlabeled leg').join(' / ')}
               {customAttempt.outcome.data.feeBps !== undefined && ' · Reported fee ' + customAttempt.outcome.data.feeBps + ' bps'}
               {customAttempt.outcome.data.slippageBps !== undefined && ' · Tolerance ' + customAttempt.outcome.data.slippageBps + ' bps'}
-              {customAttempt.outcome.data.priceImpactPercent !== undefined && ' · Provider impact ' + customAttempt.outcome.data.priceImpactPercent + '%'}
+              {customAttempt.outcome.data.priceImpactPercent !== undefined && ' · Jupiter-reported price impact ' + customAttempt.outcome.data.priceImpactPercent + '%'}
             </p>}
             {customAttempt?.outcome.status === 'ok' && custom?.status === 'ok' && <div className="route-provenance">
               <h3>Route provenance</h3>
@@ -509,10 +587,10 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
                 {' · '}{leg.match === 'verified' ? 'Verified pool match' : leg.match === 'conflict' ? 'Pool and asset identities conflict'
                   : leg.match === 'unknown' ? 'Pool identifier unknown' : 'Unmatched or unverified pool'}
               </li>)}</ol> : <p>{customAttempt.outcome.data.router ? 'Router-level information only.' : 'Route metadata unavailable.'}</p>}
-              <p>Native-output simulations and routed USDC quotes use different output assets unless the route establishes the same pool and asset.</p>
+              <p>A pool match identifies one route leg. Total quoted proceeds depend on the full routing plan.</p>
             </div>}
           </details>}
-          <p className="source-links">Nominal comparison assumes 1 USDC = $1. <a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> · <a href="https://jup.ag/">Jupiter quote</a> · <a href="https://explorer.solana.com/">Solana mint verification</a></p>
+          <p className="source-links">Quotes use Jupiter aggregator routes with JupiterZ RFQ excluded. <a href="https://www.coingecko.com/en/api/">Powered by CoinGecko API</a> · <a href="https://jup.ag/">Jupiter quote</a> · <a href="https://explorer.solana.com/">Solana mint verification</a></p>
           </div>
           <div className="evidence-column"><section className="panel pool">
             <Title title="Pool liquidity" subtitle={pool ? (pool.dexName ?? pool.dexId ?? 'Selected pool') : 'Indexed reserves for the selected pool'}
@@ -535,7 +613,7 @@ function Workspace({ showLegal }: { showLegal: boolean }) {
           </div>
           {evidencePool && <StressLab key={selected.mint + ':' + evidencePool + ':' + (evidence?.model?.retrievedAt ?? '')}
             result={evidence} now={now} loading={evidenceQuery.isFetching} outputPrice={market?.outputReferencePrice}
-            input={normalized?.status === 'ok' ? normalized.amountAtomic : null} label={selectedSymbol}
+            input={fixedAmount} label={selectedSymbol}
             refresh={() => { void evidenceQuery.refetch(); }} preset={() => select(simulationPreset, simulationPreset)} />}
         </div>}
       </main>
@@ -581,7 +659,7 @@ function ShareBar({ share, scale }: { share: NonNullable<ReturnType<typeof compa
 function thresholdText(threshold: ReturnType<typeof evaluateQuoteCohort>['threshold']) {
   switch (threshold.status) {
     case 'interpolated': return 'Estimated 10% gap near ' + usd(threshold.positionUsd) + ' · sampled bracket '
-      + usd(threshold.bracketUsd[0]) + '–' + usd(threshold.bracketUsd[1]);
+      + usd(threshold.bracketUsd[0]) + '–' + usd(threshold.bracketUsd[1]) + '. The bracket is an estimate across samples. Actual execution can vary.';
     case 'observed': return '10% gap observed at ' + usd(threshold.positionUsd) + '.';
     case 'below_tested': return 'Current comparable samples are below a 10% gap.';
     case 'above_tested': return 'Current comparable samples are above a 10% gap.';

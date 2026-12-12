@@ -3,6 +3,7 @@ import 'server-only';
 import { createHmac, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { z } from 'zod';
+import { ANALYSIS_CLOCK_HEADER } from '../contracts/analysis-time';
 import { agreementAccepted, agreementConfig } from './agreement';
 import { Coordinator, ServiceError } from './coordination';
 
@@ -86,13 +87,15 @@ export async function handleRequest<T>(request: Request, route: Route, parse: (s
   run: (coordinator: Coordinator, input: NonNullable<T>, client: string) => Promise<HttpResult>) {
   const requestId = randomUUID();
   const begin = Date.now();
+  const started = performance.now();
   const duration = route === 'search' ? 10_000 : route === 'evidence' ? 19_000 : 12_000;
   const deadline = begin + duration;
   const signal = AbortSignal.any([AbortSignal.timeout(duration), request.signal]);
   let coordinator: Coordinator | undefined;
   const json = (body: unknown, status = 200, retryAfter?: number) => Response.json(
     { ...(typeof body === 'object' && body !== null ? body : {}), requestId }, {
-      status, headers: { ...noStore, ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}) },
+      status, headers: { ...noStore, [ANALYSIS_CLOCK_HEADER]: Date.now() + ':' + Math.floor(performance.now() - started),
+        ...(retryAfter ? { 'Retry-After': String(retryAfter) } : {}) },
     },
   );
   const throttled = (retryAfter: number) => json({ status: 'throttled', reasonCode: 'THROTTLED' }, 429, Math.max(1, retryAfter));

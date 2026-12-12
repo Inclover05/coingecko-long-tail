@@ -45,7 +45,7 @@ function EmptySample({ capture, now }: { capture: Capture | undefined; now: numb
   const sample = capture?.coverage;
   if (!evidenceFresh(capture, now) || !sample || sample.pages === undefined) return null;
   return <p className="muted">{sample.pages} {sample.pages === 1 ? 'page' : 'pages'} checked · {sample.rows} indexed {sample.rows === 1 ? 'row' : 'rows'}
-    {sample.complete === false && ' · incomplete sample'}</p>;
+    {sample.complete === false && ' · incomplete sample'}. Activity may fall outside this indexed sample.</p>;
 }
 
 const unit = (mint: string, target: string, label: string) =>
@@ -76,8 +76,8 @@ export function MarketEvidence({ result, loading, now, target, label, refresh }:
       {!t && <EmptySample capture={result?.trades} now={now} />}
     </div>
     <div className="evidence-block"><h3>Top holders</h3>
-      {h && <p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included · {h.classifiedRows} chain {h.classifiedRows === 1 ? 'match' : 'matches'}
-        {!!h.classifiedRows && result?.vaultTags.slot && ' at slot ' + result.vaultTags.slot}</p>}
+      {h && <><p>{pct(h.topSharePercent)} of provider-reported supply · {h.validRows} of {h.received} rows included</p>
+        {!!h.classifiedRows && result?.vaultTags.slot && <p className="muted">{h.classifiedRows} verified vault or authority {h.classifiedRows === 1 ? 'match' : 'matches'} at recorded Solana slot {result.vaultTags.slot}.</p>}</>}
       {(!loading || result) && <EvidenceStamp capture={result?.holders} now={now} />}
     </div>
     <div className="evidence-block"><h3>Pool liquidity events · 24 hours</h3>
@@ -153,13 +153,14 @@ export function StressLab({ result, now, loading, input, label, refresh, preset,
         <dl className="stress-results">
           <div><dt>Baseline</dt><dd title={values.baseline}>{display(values.baseline)} {native}</dd></div>
           <div><dt>After reduction</dt><dd data-testid="stress-output" title={values.stressed}>{display(values.stressed)} {native}</dd></div>
-          <div><dt>Reduction</dt><dd className="gap">{pct(values.decrease)}</dd></div>
+          <div><dt>Output decrease vs. baseline</dt><dd className="gap">{pct(values.decrease)}</dd></div>
         </dl>
       </div>
       {values.indicativeUsd && price?.retrievedAt && <p className="muted">Indicative USD · baseline ${display(values.indicativeUsd[0], 6)}
         {' · after reduction $'}{display(values.indicativeUsd[1], 6)} · CoinGecko price retrieved {date(price.retrievedAt)}</p>}
       <p className="muted">Verified DAMM v2 compounding model · <a href={'https://explorer.solana.com/address/' + model.poolAddress}>Pool account</a>
         {' · Slot '}{model.slot}{' · '}{date(model.retrievedAt)}</p>
+      <p className="muted">Model validation recorded 32 live comparisons with the pinned Meteora SDK and zero atomic-unit differences. <a href="https://github.com/Inclover05/coingecko-long-tail/blob/main/DEMO-READINESS.md#independent-parity">Recorded evidence</a> · <a href="https://github.com/Inclover05/coingecko-long-tail/blob/main/tests/m3-damm.test.ts">Parity tests</a></p>
       <p className="muted">Fixed input of {input?.toString()} atomic units. Proportional scaling preserves the starting reserve ratio before integer rounding.
         A real withdrawal or sell-off can also change prices and routes.</p>
       {input !== null && input > BigInt(model.supply) - BigInt(model.physicalInput)

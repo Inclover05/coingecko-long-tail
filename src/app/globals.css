@@ -72,6 +72,8 @@ a { color: var(--muted); }
 .primary:hover:not(:disabled) { filter: brightness(1.08); }
 .presets { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .presets > span { color: var(--muted); font-size: 12px; }
+.preset-guide { grid-column: 1/-1; color: var(--muted); font-size: 13px; }
+.preset-guide p { margin: 8px 0 0; }
 .welcome .presets { padding-top: 12px; border-top: 1px solid var(--line); }
 .welcome .presets > span { width: 100%; }
 .welcome .presets .chip { flex: 1; }

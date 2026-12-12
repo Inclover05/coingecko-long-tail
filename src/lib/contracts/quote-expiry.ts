@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 const instant = z.iso.datetime({ offset: true });
 export const QUOTE_MAX_AGE_MS = 30_000;
+export const EXCLUDED_JUPITER_ROUTER = 'jupiterz';
+export const JUPITER_QUOTE_SETTINGS = 'jupiter-swap-v2:takerless:exclude=' + EXCLUDED_JUPITER_ROUTER;
 const aggregatorRouters = new Set(['metis', 'dflow', 'okx']);
 const legacyAggregatorTypes = new Set(['aggregator', 'dflow', 'okx']);
 

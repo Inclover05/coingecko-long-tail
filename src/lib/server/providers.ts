@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { EXCLUDED_JUPITER_ROUTER } from '../contracts/quote-expiry';
+
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { address, boundedText, count, providerPrice, u64String } from '../contracts/common';
@@ -90,7 +92,8 @@ export async function jupiterOrder(coordinator: Coordinator, mint: string, outpu
   const key = process.env.JUPITER_API_KEY;
   if (!key) throw new ServiceError('UNAVAILABLE');
   const url = new URL('https://api.jup.ag/swap/v2/order');
-  url.search = new URLSearchParams({ inputMint: mint, outputMint: output, amount }).toString();
+  url.search = new URLSearchParams({ inputMint: mint, outputMint: output, amount,
+    excludeRouters: EXCLUDED_JUPITER_ROUTER }).toString();
   return upstream(coordinator, 'jupiter', url, { headers: { 'x-api-key': key } }, options);
 }
 
@@ -194,7 +197,8 @@ export function orientedPool(target: string, pool: Pool) {
 
 export type SearchCandidate = ReturnType<typeof poolSummary> & { mint: string; name: string | null; symbol: string | null };
 
-export function parseSearch(raw: unknown, exact?: string) {
+export function parseSearch(raw: unknown, query?: string) {
+  const exact = query && isSolanaAddress(query) ? query : undefined;
   const envelope = z.object({ data: z.array(z.unknown()).max(40), included: resources }).parse(raw);
   const parsed = envelope.data.flatMap(entry => {
     const pool = parsePool(entry, envelope.included);
@@ -205,7 +209,7 @@ export function parseSearch(raw: unknown, exact?: string) {
   for (const pool of exactPools.length ? exactPools : parsed) {
     for (const mint of [pool.base.mint, pool.quote.mint]) {
       if (exact && !exactPools.length && mint !== exact) continue;
-      if (byMint.size >= 12 || byMint.has(mint)) continue;
+      if (byMint.has(mint)) continue;
       const resource = envelope.included.find(item => item.type === 'token' && item.id === 'solana_' + mint);
       const token = tokenAttributes.safeParse(resource?.attributes);
       const matches = token.success && token.data.address === mint;
@@ -214,7 +218,17 @@ export function parseSearch(raw: unknown, exact?: string) {
         symbol: matches ? token.data.symbol ?? null : null });
     }
   }
-  return [...byMint.values()];
+  const candidates = [...byMint.values()];
+  const text = query?.toLowerCase();
+  if (!text || exact) return candidates.slice(0, 12);
+  const ranked = candidates.flatMap(row => {
+    const symbol = row.symbol?.toLowerCase();
+    const name = row.name?.toLowerCase();
+    const rank = symbol === text ? 0 : name === text ? 1 : symbol?.startsWith(text) ? 2
+      : name?.startsWith(text) ? 3 : symbol?.includes(text) || name?.includes(text) ? 4 : null;
+    return rank === null ? [] : [{ row, rank }];
+  });
+  return ranked.sort((a, b) => a.rank - b.rank).slice(0, 12).map(({ row }) => row);
 }
 
 export async function gecko(coordinator: Coordinator, resource: 'search' | 'token' | 'pool' | 'trades' | 'holders' | 'events',

@@ -3,8 +3,7 @@ import type { Page } from '@playwright/test';
 import { TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WRAPPED_SOL_MINT } from '../../src/lib/solana/validation';
 
 const pool = '11111111111111111111111111111111';
-const retrieval = () => {
-  const now = Date.now();
+const retrieval = (now = Date.now()) => {
   return { observedAt: null, retrievedAt: new Date(now - 500).toISOString(), expiresAt: new Date(now + 29_500).toISOString() };
 };
 const vacant = { status: 'unavailable', source: 'solana', observedAt: null, retrievedAt: null, expiresAt: null, data: null };
@@ -27,7 +26,8 @@ const fixtures = (mint: string, hasPrice: boolean) => ({
   knownVaults: vacant, stress: vacant, outputReferencePrice: vacant,
 });
 
-async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixed' | 'all' | 'gap'; expiry?: number } = {}) {
+async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixed' | 'all' | 'gap'; expiry?: number;
+  serverNow?: () => number } = {}) {
   const requests: string[] = [];
   await page.route('**/api/analyze/market', async route => {
     const { mint } = route.request().postDataJSON();
@@ -41,14 +41,16 @@ async function installMocks(page: Page, options: { price?: boolean; fail?: 'mixe
     const failure = options.fail === 'all' ? 'no_route' : options.fail === 'mixed'
       ? input.amountAtomic === custom ? 'no_route' : 'throttled'
       : options.fail === 'gap' && x === 500_000_000n ? 'no_route' : null;
-    const timestamps = retrieval();
+    const clock = options.serverNow?.();
+    const timestamps = retrieval(clock);
     if (options.expiry !== undefined) timestamps.expiresAt = new Date(Date.now() + options.expiry).toISOString();
     const delta = x <= 125_000_000n ? 103n : x <= 500_000_000n ? 96n : x <= 2_500_000_000n ? 89n : 76n;
     const valid = { ...timestamps, status: 'ok', source: 'jupiter', data: {
       inputMint: input.mint, outputMint: USDC_MINT, inputAtomic: input.amountAtomic, outputAtomic: String(x * 2n * delta / 100n),
       swapMode: 'ExactIn', router: 'metis', route: [], feeBps: 20,
     } };
-    await route.fulfill({ status: failure === 'throttled' ? 429 : 200, json: { analysisId: input.analysisId,
+    await route.fulfill({ status: failure === 'throttled' ? 429 : 200,
+      ...(clock === undefined ? {} : { headers: { 'X-ExitDepth-Time': `${clock}:0` } }), json: { analysisId: input.analysisId,
       result: failure ? { ...vacant, source: 'jupiter', status: failure,
         ...(failure === 'throttled' ? { retryAfterSeconds: 12 } : {}) } : valid } });
   });
@@ -201,6 +203,34 @@ test('changing the token invalidates an obsolete result', async ({ page }) => {
   await expect(page.getByText('Mint fields verified')).toBeVisible();
   await expect(page.getByText('Waiting for a position')).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
+});
+
+test('expires the frozen comparison together while a standalone quote remains current', async ({ page }) => {
+  let clockShift = 0;
+  const serverNow = () => Date.now() + clockShift;
+  await installMocks(page, { serverNow });
+  let marketReads = 0;
+  await page.route('**/api/analyze/market', async route => {
+    marketReads += 1;
+    const data = fixtures(route.request().postDataJSON().mint, true);
+    const sent = serverNow();
+    const clock = { ...retrieval(sent), expiresAt: new Date(sent + 17_000).toISOString() };
+    await route.fulfill({ headers: { 'X-ExitDepth-Time': `${sent}:0` },
+      json: { ...data, identity: { ...data.identity, ...clock }, referencePrice: { ...data.referencePrice, ...clock } } });
+  });
+  await page.clock.install();
+  await start(page);
+  await page.getByRole('button', { name: /^Analyse exit value/ }).click();
+  await expect(page.getByText(/4\/4 current quotes/)).toBeVisible();
+  clockShift = 17_100;
+  await page.clock.fastForward(clockShift);
+  await expect(page.getByText(/Frozen comparison expired/)).toBeVisible();
+  await expect(page.getByText(/4\/4 current quotes/)).toBeVisible();
+  await expect(page.getByRole('table').getByText('$250', { exact: true })).toHaveCount(0);
+  expect(marketReads).toBe(1);
+  await page.getByRole('button', { name: /^Analyse exit value/ }).click();
+  await expect(page.getByRole('table').getByText('$250', { exact: true })).toBeVisible();
+  expect(marketReads).toBe(2);
 });
 
 test('keeps token-quantity quotes available when CoinGecko access is unavailable', async ({ page }) => {

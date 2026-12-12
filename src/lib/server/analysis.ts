@@ -1,5 +1,8 @@
 import 'server-only';
 
+import { hasTimeRemaining, MARKET_CACHE_HEADROOM_MS } from '../contracts/analysis-time';
+import { EXCLUDED_JUPITER_ROUTER, JUPITER_QUOTE_SETTINGS } from '../contracts/quote-expiry';
+
 import type { z } from 'zod';
 import { marketResult, mintSnapshotFromWire, searchResult } from '../contracts/analysis';
 import { normalizeJupiterOrder, quoteIntent } from '../contracts/jupiter-order';
@@ -126,9 +129,10 @@ export function getVerifiedMintState(coordinator: Coordinator, mint: string, min
   });
 }
 
-function indexedToken(coordinator: Coordinator, mint: string) {
+function indexedToken(coordinator: Coordinator, mint: string, minimumRemainingMs = 0) {
   type Data = ReturnType<typeof parseToken>;
-  return coordinator.cached<{ data: Data; retrievedAt: string; observedAt: null; expiresAt: string }>('gecko:token:' + mint, alive, async lease => {
+  return coordinator.cached<{ data: Data; retrievedAt: string; observedAt: null; expiresAt: string }>('gecko:token:' + mint,
+    value => hasTimeRemaining(value.expiresAt, Date.now(), minimumRemainingMs), async lease => {
     const response = await gecko(coordinator, 'token', mint, { lease });
     return { value: { data: parseToken(response.body, mint), ...clocked(response.retrievedAt, 25_000) }, ttl: 25_000 };
   });
@@ -156,7 +160,8 @@ export async function getVerifiedPoolVaultMeta(coordinator: Coordinator, poolAdd
 
 export function getVerifiedMarketSnapshot(coordinator: Coordinator, mint: string, pool: string | null, opposite: string | null) {
   const key = 'market-snapshot:' + [mint, pool, opposite].join(':');
-  return coordinator.cached<{ identity: Identity; retrievedAt: string; expiresAt: string }>(key, alive, async lease => {
+  return coordinator.cached<{ identity: Identity; retrievedAt: string; expiresAt: string }>(key,
+    value => hasTimeRemaining(value.expiresAt, Date.now(), MARKET_CACHE_HEADROOM_MS), async lease => {
     const addresses = pool && opposite ? [pool, mint, opposite] : [mint];
     const snapshot = await readAccounts(coordinator, addresses, { lease }, true);
     const identity = await mintIdentity(coordinator, mint, snapshot, addresses.length === 3 ? 1 : 0, true) as Identity;
@@ -166,7 +171,7 @@ export function getVerifiedMarketSnapshot(coordinator: Coordinator, mint: string
 
 export async function market(coordinator: Coordinator, mint: string, requestedPool?: string) {
   const [tokenResult, initialPool] = await Promise.allSettled([
-    indexedToken(coordinator, mint),
+    indexedToken(coordinator, mint, MARKET_CACHE_HEADROOM_MS),
     requestedPool ? indexedPool(coordinator, requestedPool) : Promise.resolve(null),
   ]);
   const token = tokenResult.status === 'fulfilled' ? tokenResult.value : null;
@@ -206,9 +211,9 @@ export async function market(coordinator: Coordinator, mint: string, requestedPo
 export async function search(coordinator: Coordinator, query: string) {
   type Result = z.infer<typeof searchResult>;
   const cacheKey = isSolanaAddress(query) ? query : query.toLowerCase();
-  return coordinator.cached<Result>('search:' + hash(cacheKey), alive, async lease => {
+  return coordinator.cached<Result>('search:ranked:' + hash(cacheKey), alive, async lease => {
     const response = await gecko(coordinator, 'search', query, { lease });
-    let data = parseSearch(response.body, isSolanaAddress(query) ? query : undefined);
+    let data = parseSearch(response.body, query);
     if (isSolanaAddress(query)) {
       if (data.length === 0) {
         const token = await indexedToken(coordinator, query).catch(() => null);
@@ -246,13 +251,16 @@ export async function quote(coordinator: Coordinator, mint: string, amount: stri
     source: 'derived', status: 'identity', observedAt: null, retrievedAt: verified.retrievedAt,
     expiresAt: verified.expiresAt, data: { mint: USDC_MINT, amountAtomic: amount },
   };
-  return coordinator.cached<QuoteOutcome>('jupiter:v2:exact-in:' + mint + ':' + amount,
+  return coordinator.cached<QuoteOutcome>(JUPITER_QUOTE_SETTINGS + ':exact-in:' + mint + ':' + amount,
     item => item.status === 'ok' && canReuseQuote(item, Date.now()), async lease => {
       if (Date.parse(verified.expiresAt) - Date.now() < 6000) verified = await getVerifiedMintState(coordinator, mint, 6000);
       const preflight: PermitOptions = { client, lease, fresh: () => alive(verified)
         && quoteIntent(mintSnapshotFromWire(verified.identity), amountAtomic).status === 'routed' };
       const response = await jupiterOrder(coordinator, intent.inputMint, intent.outputMint, amount, preflight);
       const result = normalizeJupiterOrder(intent, { status: 'response', ...response }, response.retrievedAt);
+      if (result.status === 'ok' && result.data.router?.toLowerCase() === EXCLUDED_JUPITER_ROUTER) {
+        return { value: { ...fail('jupiter'), reasonCode: 'EXCLUDED_ROUTER' }, ttl: 0 };
+      }
       return { value: result, ttl: result.status === 'ok' ? Math.max(0, Date.parse(result.expiresAt) - Date.now()) : 0 };
     });
 }

@@ -95,12 +95,14 @@ type AnalysisContext = Readonly<{
   poolAddress: string | null;
   settingsKey: string;
   reference: PriceSnapshot | null;
+  verification?: QuoteTimes;
 }>;
 
 export function analysisKey(context: AnalysisContext) {
-  const { analysisId, mint, decimals, customAmountAtomic, supplySlot, poolAddress, settingsKey, reference } = context;
+  const { analysisId, mint, decimals, customAmountAtomic, supplySlot, poolAddress, settingsKey, reference, verification } = context;
   return JSON.stringify(['solana', mint, decimals, customAmountAtomic.toString(), USDC_MINT, 'ExactIn', supplySlot.toString(), poolAddress,
-    settingsKey, analysisId, reference && [reference.priceUsd, reference.observedAt, reference.retrievedAt, reference.expiresAt]]);
+    settingsKey, analysisId, reference && [reference.priceUsd, reference.observedAt, reference.retrievedAt, reference.expiresAt],
+    verification && [verification.observedAt, verification.retrievedAt, verification.expiresAt]]);
 }
 
 type Attempt = Readonly<{ amountAtomic: bigint; analysisKey: string; outcome: QuoteOutcome }>;
@@ -137,7 +139,9 @@ export function shortfallThreshold(samples: readonly ThresholdSample[]) {
 
 export function evaluateQuoteCohort(context: AnalysisContext, attempts: readonly Attempt[], nowMs: number) {
   const expected = analysisKey(context);
-  const reference = context.reference && isCurrentQuote(context.reference, nowMs) ? positiveDecimal(context.reference.priceUsd) : null;
+  const comparisonExpired = !!context.reference && (!isCurrentQuote(context.reference, nowMs)
+    || (!!context.verification && !isCurrentQuote(context.verification, nowMs)));
+  const reference = context.reference && !comparisonExpired ? positiveDecimal(context.reference.priceUsd) : null;
   const points = [...attempts].sort((a, b) => a.amountAtomic < b.amountAtomic ? -1 : a.amountAtomic > b.amountAtomic ? 1 : 0).map(attempt => {
     const { outcome, amountAtomic } = attempt;
     if (attempt.analysisKey !== expected || !supportedDecimals(context.decimals) || !isU64(amountAtomic) || amountAtomic === 0n) {
@@ -145,6 +149,9 @@ export function evaluateQuoteCohort(context: AnalysisContext, attempts: readonly
     }
     if (outcome.status === 'identity' && (outcome.data.mint !== context.mint || parseU64(outcome.data.amountAtomic) !== amountAtomic)) {
       return { amountAtomic, status: 'incompatible' as const, metrics: null };
+    }
+    if (outcome.status === 'identity' && (!outcome.retrievedAt || !isCurrentQuote({ ...outcome, retrievedAt: outcome.retrievedAt }, nowMs))) {
+      return { amountAtomic, status: 'stale' as const, metrics: null };
     }
     if (outcome.status !== 'ok') return { amountAtomic, status: outcome.status, metrics: null };
     if (outcome.data.inputMint !== context.mint || context.mint === USDC_MINT || parseU64(outcome.data.inputAtomic) !== amountAtomic
@@ -179,5 +186,5 @@ export function evaluateQuoteCohort(context: AnalysisContext, attempts: readonly
         position: multiply(ratio(point.amountAtomic, 10n ** BigInt(context.decimals)), reference),
         shortfall: point.metrics?.shortfall ?? null,
       })));
-  return { state, points: chart, spanMs, routesDiffer: new Set(valid.map(point => point.route)).size > 1, threshold };
+  return { state, points: chart, spanMs, comparisonExpired, routesDiffer: new Set(valid.map(point => point.route)).size > 1, threshold };
 }
