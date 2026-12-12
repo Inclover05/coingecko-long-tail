@@ -12,7 +12,7 @@ Built during the December 2026 CoinGecko Long Tail hackathon for the Trading & F
 
 1. Open ExitDepth, review the agreement, and select **Liquidity simulation**. It loads **2,500,000 LOAD**. Choose **Analyse exit value** to request the custom quote first and then up to three other sizes.
 2. Compare the **CoinGecko reference** with Jupiter's estimated **USDC proceeds**. Look for the signed **valuation gap** and **size effect** in the ladder. If a reference expires, choose **Analyse exit value** again.
-3. In **What if liquidity drops?**, compare 0% and 50% reserve reductions. The native SOL output uses a verified pool snapshot and integer math. The parity suite recorded **32 live and 16 synthetic comparisons with zero atomic-unit differences** against the pinned Meteora SDK. [Recorded evidence and sample slots](DEMO-READINESS.md#independent-parity) · [Parity suite](tests/m3-damm.test.ts)
+3. In **What if liquidity drops?**, compare 0% and 50% reserve reductions. The native SOL output uses a verified pool snapshot and integer math. The parity suite recorded **32 live and 16 synthetic comparisons with zero atomic-unit differences** against the pinned Meteora SDK. [Production capture](DEMO-READINESS.md#production-capture--12-december-2026) · [Recorded parity](DEMO-READINESS.md#independent-parity) · [Parity suite](tests/m3-damm.test.ts)
 4. Try **Thin pool** for 100,000 GLIDEPUP and compare its indexed reserve composition and unsupported-model state. Try **Deep control** for 100 JUP and check which quote sizes are available at the time.
 
 ## Analyse a position
@@ -37,7 +37,9 @@ The Stress Lab uses a pinned, independently checked Meteora DAMM v2 compounding 
 
 ## Screenshots
 
-The analysis screenshots use labeled synthetic fixtures for reproducible layout checks.
+This LOAD ladder was captured on public Production at 12:42 UTC on 12 December 2026. The other views show the initial screen and labelled synthetic analysis fixtures.
+
+![Recorded Production ladder for 2,500,000 LOAD showing four quotes and a verified pool leg](docs/screenshots/live-load-2026-12-12.png)
 
 ![ExitDepth first visit with token search and four presets](docs/screenshots/first-visit.png)
 

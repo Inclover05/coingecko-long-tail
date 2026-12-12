@@ -2,6 +2,23 @@
 
 These are recorded verification observations. Quotes and verified models expire on the live application. The examples below use public market identifiers and derived measurements. Raw provider responses are excluded.
 
+## Production capture — 12 December 2026
+
+Public ExitDepth returned four usable Metis estimates for LOAD at 12:42 UTC. CoinGecko reference pricing was retrieved at 12:42:18.517 UTC. The four quote retrievals spanned 4.007 seconds. The full-precision amounts were used to calculate the signed gap at nominal USDC/USD parity.
+
+| LOAD ladder | CoinGecko reference USD | Jupiter estimate USDC | Valuation gap |
+|---|---:|---:|---:|
+| Small preset | ≈250 | 242.966577 | 2.813369% |
+| Mid preset | ≈1,000 | 946.596360 | 5.340364% |
+| 2,500,000 LOAD | 1,186.00607025 | 1,115.449435 | 5.949096% |
+| Large preset | ≈5,000 | 4,156.675323 | 16.866494% |
+
+The app identified Jupiter route leg 1 as a match to the verified Meteora pool. At confirmed slot `480609190`, the same user position had a modeled output of **19.322818040 SOL** at baseline, **19.063080191 SOL** at 25% reserve reduction, and **18.564004480 SOL** at 50%. The model was retrieved at 12:42:19.126 UTC. [LOAD quote capture](docs/screenshots/live-load-2026-12-12.png) · [Stress Lab capture](docs/screenshots/live-stress-2026-12-12.png) · [Solana pool account](https://explorer.solana.com/address/DCyrA6dumbKmSZk77cWv1wfZfjtBDYQjLjoHwvBxK3U1)
+
+The GLIDEPUP contrast uses a separate 12:42 UTC capture. The 100,000-token position returned an estimated **0.110311 USDC** against a pool with **$55.31 of indexed output-side reserves**. The USD reference was unavailable. The selected PumpSwap pool showed the unsupported-model state. [Indexed pool](https://www.geckoterminal.com/solana/pools/2VXrHBZjLpf7PoLaLi6h8xJiExRid4nVLAWLHhHMGxRj)
+
+The JUP search ranked the exact JUP symbol first. At 12:43 UTC the 100 JUP custom position had a **$19.49374101** reference and a **19.245939 USDC** estimate, a **1.271188%** recorded valuation gap. All four sizes returned usable Metis quotes.
+
 ## Verified Stress Lab example
 
 Select **Liquidity simulation** for LOAD on Meteora DAMM v2. The fixed position is 2,500,000 LOAD (`2500000000000` atomic units at six decimals). It was about 4.22% of the tracked input reserve and below the verified supply outside the selected vault. This bound describes the selected vault only. It is neither circulating supply nor evidence of ownership.
